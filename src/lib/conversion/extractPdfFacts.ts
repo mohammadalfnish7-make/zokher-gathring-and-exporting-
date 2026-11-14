@@ -55,7 +55,8 @@ export async function extractPdfFacts(
     if (/^\s*(Примечание|…)/.test(line)) continue;
     const m = line
       .trim()
-      .match(/^([A-Za-z0-9][A-Za-z0-9 _./-]*?)\s+([\d.,]+)\s+([\d.,]+)\s*$/);
+      // Any label text: shop names contain &, (), etc. (e.g. "N & A", "ANAS (ENGINE)")
+      .match(/^(\S.*?)\s+([\d.,]+)\s+([\d.,]+)\s*$/);
     if (!m) continue;
     const label = m[1].trim();
     if (/названия|сумма|общий/i.test(label)) continue;
