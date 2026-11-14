@@ -34,6 +34,7 @@ export async function PATCH(request: Request, { params }: Params) {
       comments: body.comments,
       palletNote: body.palletNote,
       markAliases: body.markAliases,
+      lineNotes: body.lineNotes,
     });
     const { result } = await verifyConversion(id);
     return NextResponse.json({

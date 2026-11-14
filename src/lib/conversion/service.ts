@@ -5,7 +5,7 @@ import { pdfsDir, uploadsDir } from "../paths";
 import { parseExcelBuffer } from "./parseExcel";
 import { buildPivot, toDriverPivot, type MarkAliases } from "./pivot";
 import { renderPivotPdf } from "./renderPdf";
-import type { PivotResult } from "../types";
+import type { LineNotes, PivotResult } from "../types";
 import type { ConversionStatus } from "@prisma/client";
 
 async function ensureDirs() {
@@ -25,12 +25,19 @@ async function writeBothPdfs(
   conversionId: string,
   pivot: PivotResult,
   comments: string,
+  lineNotes: LineNotes = {},
 ) {
-  const officeBytes = await renderPivotPdf(pivot, comments, "office");
+  const officeBytes = await renderPivotPdf(
+    pivot,
+    comments,
+    "office",
+    lineNotes,
+  );
   const driverBytes = await renderPivotPdf(
     toDriverPivot(pivot),
     comments,
     "driver",
+    lineNotes,
   );
   const pdfPath = officePdfPath(conversionId);
   const driverPath = driverPdfPath(conversionId);
@@ -45,6 +52,40 @@ export function parseAliases(json: string): MarkAliases {
   } catch {
     return {};
   }
+}
+
+export function parseLineNotes(json: string): LineNotes {
+  try {
+    const parsed = JSON.parse(json || "{}");
+    return parsed && typeof parsed === "object" ? (parsed as LineNotes) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Drop blank notes so the stored JSON only holds lines that have text. */
+export function cleanLineNotes(input: unknown): LineNotes {
+  const out: LineNotes = {};
+  if (!input || typeof input !== "object") return out;
+  for (const [mark, entry] of Object.entries(input as Record<string, unknown>)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { note, shops } = entry as { note?: unknown; shops?: unknown };
+    const cleanNote = typeof note === "string" ? note.trim() : "";
+    const cleanShops: Record<string, string> = {};
+    if (shops && typeof shops === "object") {
+      for (const [shop, text] of Object.entries(shops as Record<string, unknown>)) {
+        if (typeof text === "string" && text.trim()) {
+          cleanShops[shop] = text.trim();
+        }
+      }
+    }
+    if (!cleanNote && Object.keys(cleanShops).length === 0) continue;
+    out[mark] = {
+      ...(cleanNote ? { note: cleanNote } : {}),
+      ...(Object.keys(cleanShops).length ? { shops: cleanShops } : {}),
+    };
+  }
+  return out;
 }
 
 export function parsePivot(json: string): PivotResult {
@@ -122,6 +163,7 @@ export async function regeneratePdf(conversionId: string) {
     conversionId,
     pivot,
     conversion.comments,
+    parseLineNotes(conversion.lineNotesJson),
   );
 
   return prisma.conversion.update({
@@ -151,6 +193,7 @@ export async function updateConversionFields(
     comments?: string;
     palletNote?: string;
     markAliases?: MarkAliases;
+    lineNotes?: LineNotes;
   },
 ) {
   const conversion = await prisma.conversion.findUniqueOrThrow({
@@ -187,6 +230,18 @@ export async function updateConversionFields(
     }
   }
 
+  let nextLineNotesJson = conversion.lineNotesJson;
+  if (input.lineNotes !== undefined) {
+    nextLineNotesJson = JSON.stringify(cleanLineNotes(input.lineNotes));
+    if (nextLineNotesJson !== conversion.lineNotesJson) {
+      edits.push({
+        field: "lineNotesJson",
+        oldValue: conversion.lineNotesJson,
+        newValue: nextLineNotesJson,
+      });
+    }
+  }
+
   await prisma.$transaction([
     ...edits.map((e) =>
       prisma.conversionEdit.create({
@@ -202,6 +257,7 @@ export async function updateConversionFields(
           input.markAliases !== undefined
             ? JSON.stringify(input.markAliases)
             : conversion.markAliasesJson,
+        lineNotesJson: nextLineNotesJson,
         status: "draft",
       },
     }),

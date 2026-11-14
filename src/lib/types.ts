@@ -45,3 +45,12 @@ export type VerificationResult = {
   excelFacts: Record<string, unknown>;
   pdfFacts: Record<string, unknown>;
 };
+
+/**
+ * Per-line notes, keyed by the raw Excel mark (not the display alias) and
+ * shop name so they survive regeneration, alias edits and row reordering.
+ */
+export type LineNotes = Record<
+  string,
+  { note?: string; shops?: Record<string, string> }
+>;

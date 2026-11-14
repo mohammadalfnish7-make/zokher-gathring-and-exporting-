@@ -203,11 +203,11 @@ table.data th {
 }
 
 /* Strict adjacent zebra across ALL data rows (mark + shop) */
-table.data tbody tr.data-row:nth-child(odd) td {
+table.data tbody tr.data-row.zebra-a td {
   background: #e8f1ff;
 }
 
-table.data tbody tr.data-row:nth-child(even) td {
+table.data tbody tr.data-row.zebra-b td {
   background: #f5f8fc;
 }
 
@@ -215,9 +215,57 @@ table.data tr.mark-row td {
   font-weight: 700;
 }
 
+/* Mark rows are red so each mark group stands out */
+table.data tbody tr.data-row.mark-row td {
+  background: #fde4e4;
+  color: #b81212;
+}
+
+table.data tbody tr.data-row.mark-row td.num {
+  color: #b81212;
+}
+
 table.data tr.shop-row td:first-child {
   padding-left: 1.5rem;
   color: #334155;
+}
+
+/* Per-line note under each mark/shop row */
+table.data tr.note-row td {
+  padding: 0 0.75rem 0.15rem;
+  background: #fff;
+}
+
+table.data tr.note-row td.note-mark {
+  padding-left: 1.5rem;
+}
+
+table.data tr.note-row td.note-shop {
+  padding-left: 2.5rem;
+}
+
+table.data tr.note-row.has-note td {
+  background: #fffaf0;
+}
+
+table.data .note-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px dashed transparent;
+  background: transparent;
+  padding: 0.15rem 0;
+  font-size: 0.78rem;
+  color: #8c1a1a;
+  outline: none;
+}
+
+table.data .note-input::placeholder {
+  color: #b8c2cf;
+}
+
+table.data .note-input:hover,
+table.data .note-input:focus {
+  border-bottom-color: #d9b46f;
 }
 
 table.data tr.total-row td {

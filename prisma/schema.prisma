@@ -25,6 +25,7 @@ model Conversion {
   comments       String           @default("")
   palletNote     String           @default("")
   markAliasesJson String          @default("{}")
+  lineNotesJson  String           @default("{}")
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   edits          ConversionEdit[]

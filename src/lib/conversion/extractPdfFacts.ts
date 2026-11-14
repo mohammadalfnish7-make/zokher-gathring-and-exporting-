@@ -51,6 +51,8 @@ export async function extractPdfFacts(
 
   const markLines: PdfFacts["markLines"] = [];
   for (const line of text.split(/\n+/)) {
+    // Per-line notes (see renderPdf LINE_NOTE_*) are free text, never data rows
+    if (/^\s*(Примечание|…)/.test(line)) continue;
     const m = line
       .trim()
       .match(/^([A-Za-z0-9][A-Za-z0-9 _./-]*?)\s+([\d.,]+)\s+([\d.,]+)\s*$/);

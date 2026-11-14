@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StatusBadge } from "./StatusBadge";
 import { formatNumber } from "@/lib/conversion/normalize";
 import type { SerializedConversion } from "@/lib/conversion/serialize";
-import type { PivotResult, VerificationError } from "@/lib/types";
+import type { LineNotes, PivotResult, VerificationError } from "@/lib/types";
+
+const NOTE_AUTOSAVE_MS = 1200;
 
 export function ConversionEditor({
   conversion,
@@ -30,6 +32,20 @@ export function ConversionEditor({
       return conversion.markAliasesJson || "{}";
     }
   });
+  const [lineNotes, setLineNotes] = useState<LineNotes>(() => {
+    try {
+      return JSON.parse(conversion.lineNotesJson || "{}") as LineNotes;
+    } catch {
+      return {};
+    }
+  });
+  const [noteStatus, setNoteStatus] = useState<
+    "idle" | "pending" | "saving" | "saved" | "error"
+  >("idle");
+  const lineNotesRef = useRef(lineNotes);
+  const noteTimer = useRef<number | null>(null);
+  const noteDirty = useRef(false);
+  const noteSaving = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [verifyResult, setVerifyResult] = useState<{
@@ -66,6 +82,78 @@ export function ConversionEditor({
   }, [conversion.id, conversion.agentRuns, conversion.status]);
 
   const canDownload = conversion.status === "verified";
+
+  // Autosave line notes: debounce while typing, never overlap requests, and
+  // re-save if the user typed again while a save was in flight.
+  const flushLineNotes = useCallback(async () => {
+    if (noteTimer.current) {
+      window.clearTimeout(noteTimer.current);
+      noteTimer.current = null;
+    }
+    if (!noteDirty.current || noteSaving.current) return;
+    noteDirty.current = false;
+    noteSaving.current = true;
+    setNoteStatus("saving");
+    try {
+      const res = await fetch(`/api/conversions/${conversion.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lineNotes: lineNotesRef.current }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || "Saving notes failed");
+      }
+      setNoteStatus(noteDirty.current ? "pending" : "saved");
+      router.refresh();
+    } catch (err) {
+      noteDirty.current = true;
+      setNoteStatus("error");
+      setError(err instanceof Error ? err.message : "Saving notes failed");
+    } finally {
+      noteSaving.current = false;
+      if (noteDirty.current && !noteTimer.current) {
+        noteTimer.current = window.setTimeout(
+          () => void flushLineNotes(),
+          NOTE_AUTOSAVE_MS,
+        );
+      }
+    }
+  }, [conversion.id, router]);
+
+  function setLineNote(mark: string, shop: string | null, text: string) {
+    setLineNotes((prev) => {
+      const entry = { ...(prev[mark] ?? {}) };
+      if (shop === null) entry.note = text;
+      else entry.shops = { ...(entry.shops ?? {}), [shop]: text };
+      const next = { ...prev, [mark]: entry };
+      lineNotesRef.current = next;
+      return next;
+    });
+    noteDirty.current = true;
+    setNoteStatus("pending");
+    if (noteTimer.current) window.clearTimeout(noteTimer.current);
+    noteTimer.current = window.setTimeout(
+      () => void flushLineNotes(),
+      NOTE_AUTOSAVE_MS,
+    );
+  }
+
+  // Switching tabs/leaving the page: send unsaved notes before unmount.
+  useEffect(() => {
+    const id = conversion.id;
+    return () => {
+      if (noteTimer.current) window.clearTimeout(noteTimer.current);
+      if (noteDirty.current) {
+        void fetch(`/api/conversions/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lineNotes: lineNotesRef.current }),
+          keepalive: true,
+        });
+      }
+    };
+  }, [conversion.id]);
 
   async function saveEdits() {
     setBusy("save");
@@ -245,7 +333,26 @@ export function ConversionEditor({
       </div>
 
       <section className="panel flex min-h-0 flex-1 flex-col overflow-hidden p-2.5">
-        <h2 className="mb-1.5 shrink-0 text-sm font-semibold">Pivot preview</h2>
+        <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Pivot preview</h2>
+          <span
+            className={`text-[11px] ${
+              noteStatus === "error"
+                ? "text-[var(--danger)]"
+                : "text-[var(--muted)]"
+            }`}
+          >
+            {noteStatus === "pending"
+              ? "Notes: unsaved…"
+              : noteStatus === "saving"
+                ? "Notes: saving & regenerating PDFs…"
+                : noteStatus === "saved"
+                  ? "Notes saved to PDFs"
+                  : noteStatus === "error"
+                    ? "Notes: save failed, retrying…"
+                    : "Write a note under any line — saves automatically"}
+          </span>
+        </div>
         <div className="pivot-scroll">
           <table className="data">
             <thead>
@@ -256,25 +363,46 @@ export function ConversionEditor({
               </tr>
             </thead>
             <tbody>
-              {pivot.marks.map((mark) => (
-                <Fragment key={mark.mark}>
-                  <tr className="mark-row data-row">
-                    <td>{mark.displayMark}</td>
-                    <td className="num">{formatNumber(mark.cartons)}</td>
-                    <td className="num">{formatNumber(mark.weight)}</td>
-                  </tr>
-                  {mark.shops.map((shop) => (
-                    <tr
-                      key={`${mark.mark}-${shop.shop}`}
-                      className="shop-row data-row"
-                    >
-                      <td>{shop.shop}</td>
-                      <td className="num">{formatNumber(shop.cartons)}</td>
-                      <td className="num">{formatNumber(shop.weight)}</td>
+              {(() => {
+                // Explicit zebra index: note rows sit between data rows, so
+                // CSS nth-child would no longer alternate correctly.
+                let stripe = 0;
+                const zebra = () => (stripe++ % 2 === 0 ? "zebra-a" : "zebra-b");
+                return pivot.marks.map((mark) => (
+                  <Fragment key={mark.mark}>
+                    <tr className={`mark-row data-row ${zebra()}`}>
+                      <td>{mark.displayMark}</td>
+                      <td className="num">{formatNumber(mark.cartons)}</td>
+                      <td className="num">{formatNumber(mark.weight)}</td>
                     </tr>
-                  ))}
-                </Fragment>
-              ))}
+                    <NoteRow
+                      value={lineNotes[mark.mark]?.note ?? ""}
+                      onChange={(text) => setLineNote(mark.mark, null, text)}
+                      onBlur={() => void flushLineNotes()}
+                      indent="mark"
+                      label={mark.displayMark}
+                    />
+                    {mark.shops.map((shop) => (
+                      <Fragment key={`${mark.mark}-${shop.shop}`}>
+                        <tr className={`shop-row data-row ${zebra()}`}>
+                          <td>{shop.shop}</td>
+                          <td className="num">{formatNumber(shop.cartons)}</td>
+                          <td className="num">{formatNumber(shop.weight)}</td>
+                        </tr>
+                        <NoteRow
+                          value={lineNotes[mark.mark]?.shops?.[shop.shop] ?? ""}
+                          onChange={(text) =>
+                            setLineNote(mark.mark, shop.shop, text)
+                          }
+                          onBlur={() => void flushLineNotes()}
+                          indent="shop"
+                          label={`${mark.displayMark} / ${shop.shop}`}
+                        />
+                      </Fragment>
+                    ))}
+                  </Fragment>
+                ));
+              })()}
               <tr className="total-row">
                 <td>Общий итог</td>
                 <td className="num">{formatNumber(pivot.totalCartons)}</td>
@@ -358,5 +486,35 @@ export function ConversionEditor({
         </section>
       </div>
     </div>
+  );
+}
+
+function NoteRow({
+  value,
+  onChange,
+  onBlur,
+  indent,
+  label,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+  onBlur: () => void;
+  indent: "mark" | "shop";
+  label: string;
+}) {
+  return (
+    <tr className={`note-row ${value.trim() ? "has-note" : ""}`}>
+      <td colSpan={3} className={indent === "shop" ? "note-shop" : "note-mark"}>
+        <input
+          type="text"
+          className="note-input"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          placeholder="+ Примечание…"
+          aria-label={`Note for ${label}`}
+        />
+      </td>
+    </tr>
   );
 }

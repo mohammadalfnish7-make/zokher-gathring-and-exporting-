@@ -3,7 +3,7 @@ import path from "path";
 import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { fontsDir } from "../paths";
-import type { PivotResult } from "../types";
+import type { LineNotes, PivotResult } from "../types";
 import { formatNumber } from "./normalize";
 
 const PAGE_WIDTH = 595.28; // A4
@@ -33,7 +33,20 @@ const COLORS = {
   note: rgb(0.55, 0.05, 0.05),
   commentBox: rgb(1, 0.97, 0.92),
   commentBorder: rgb(0.85, 0.7, 0.45),
+  lineNoteBg: rgb(1, 0.985, 0.94),
+  markBg: rgb(0.99, 0.89, 0.89),
+  markText: rgb(0.72, 0.07, 0.07),
 };
+
+/**
+ * Every visual line of a line note starts with one of these non-ASCII markers,
+ * so the PDF verifier never mistakes note text (e.g. "box 3 of 5") for a
+ * cartons/weight data row. Keep in sync with extractPdfFacts.
+ */
+export const LINE_NOTE_PREFIX = "Примечание:";
+export const LINE_NOTE_CONTINUATION = "…";
+const NOTE_SIZE = 8.5;
+const NOTE_LINE_H = 11;
 
 async function loadFonts(doc: PDFDocument) {
   doc.registerFontkit(fontkit as never);
@@ -83,6 +96,7 @@ export async function renderPivotPdf(
   pivot: PivotResult,
   comments: string,
   variant: PdfVariant = "office",
+  lineNotes: LineNotes = {},
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const { regular, bold } = await loadFonts(doc);
@@ -155,9 +169,11 @@ export async function renderPivotPdf(
       // Mark and shop rows share one zebra sequence so each line differs from the next
       bg = stripe % 2 === 0 ? COLORS.zebraA : COLORS.zebraB;
       if (opts.kind === "mark") {
+        bg = COLORS.markBg;
         labelFont = bold;
         amountFont = bold;
-        amountColor = COLORS.amountMark;
+        labelColor = COLORS.markText;
+        amountColor = COLORS.markText;
         size = 11;
       } else {
         amountColor = COLORS.amountShop;
@@ -220,6 +236,69 @@ export async function renderPivotPdf(
     y = rowBottom;
   };
 
+  const drawLineNote = (text: string, indent: number) => {
+    const x = COL_NAME_X + indent;
+    const prefixWidth =
+      bold.widthOfTextAtSize(`${LINE_NOTE_PREFIX} `, NOTE_SIZE);
+    const contWidth = regular.widthOfTextAtSize(
+      `${LINE_NOTE_CONTINUATION} `,
+      NOTE_SIZE,
+    );
+    const maxRight = TABLE_LEFT + TABLE_WIDTH - 10;
+    const lines = wrapByWidth(
+      text,
+      regular,
+      NOTE_SIZE,
+      maxRight - x - prefixWidth,
+      maxRight - x - contWidth,
+    );
+    const height = lines.length * NOTE_LINE_H + 5;
+    ensureSpace(height + 2);
+    const bottom = y - height;
+    page.drawRectangle({
+      x: TABLE_LEFT,
+      y: bottom,
+      width: TABLE_WIDTH,
+      height,
+      color: COLORS.lineNoteBg,
+    });
+    page.drawLine({
+      start: { x: TABLE_LEFT, y: bottom },
+      end: { x: TABLE_LEFT + TABLE_WIDTH, y: bottom },
+      thickness: 0.35,
+      color: COLORS.grid,
+    });
+    let baseline = y - NOTE_LINE_H + 1;
+    lines.forEach((line, i) => {
+      if (i === 0) {
+        page.drawText(LINE_NOTE_PREFIX, {
+          x,
+          y: baseline,
+          size: NOTE_SIZE,
+          font: bold,
+          color: COLORS.note,
+        });
+        page.drawText(line, {
+          x: x + prefixWidth,
+          y: baseline,
+          size: NOTE_SIZE,
+          font: regular,
+          color: COLORS.note,
+        });
+      } else {
+        page.drawText(`${LINE_NOTE_CONTINUATION} ${line}`, {
+          x,
+          y: baseline,
+          size: NOTE_SIZE,
+          font: regular,
+          color: COLORS.note,
+        });
+      }
+      baseline -= NOTE_LINE_H;
+    });
+    y = bottom;
+  };
+
   // Title + Russian column labels (kept as full phrases for sample/agent match)
   page.drawText(title, {
     x: COL_NAME_X,
@@ -256,6 +335,8 @@ export async function renderPivotPdf(
       cartons: formatNumber(mark.cartons),
       weight: formatNumber(mark.weight),
     });
+    const notes = lineNotes[mark.mark];
+    if (notes?.note?.trim()) drawLineNote(notes.note.trim(), 12);
     for (const shop of mark.shops) {
       drawRow({
         kind: "shop",
@@ -264,6 +345,19 @@ export async function renderPivotPdf(
         weight: formatNumber(shop.weight),
         indent: 14,
       });
+      // Driver PDF merges shops into one N/A line and hides shop names, so all
+      // shop notes of the mark go under that line, without the shop name.
+      const shopNotes =
+        variant === "driver"
+          ? Object.entries(notes?.shops ?? {})
+              .sort(([a], [b]) =>
+                a.localeCompare(b, undefined, { sensitivity: "base" }),
+              )
+              .map(([, text]) => text)
+          : [notes?.shops?.[shop.shop] ?? ""];
+      for (const text of shopNotes) {
+        if (text.trim()) drawLineNote(text.trim(), 26);
+      }
     }
   }
 
@@ -321,6 +415,32 @@ export async function renderPivotPdf(
   y = boxBottom;
 
   return doc.save();
+}
+
+/** Word-wrap by rendered width; first line may have a different width. */
+function wrapByWidth(
+  text: string,
+  font: PDFFont,
+  size: number,
+  firstWidth: number,
+  restWidth: number,
+): string[] {
+  const lines: string[] = [];
+  const widthFor = () => (lines.length === 0 ? firstWidth : restWidth);
+  for (const paragraph of text.split(/\n+/)) {
+    let current = "";
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && font.widthOfTextAtSize(next, size) > widthFor()) {
+        lines.push(fitText(current, font, size, widthFor()));
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+    if (current) lines.push(fitText(current, font, size, widthFor()));
+  }
+  return lines.length ? lines : [""];
 }
 
 function wrapText(text: string, maxChars: number): string[] {
