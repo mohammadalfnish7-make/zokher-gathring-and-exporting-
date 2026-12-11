@@ -45,9 +45,10 @@ export async function extractPdfFacts(
   );
 
   const drMatch = text.match(/\b(?:DR|AR)-?\d+\b/i);
-  const totalMatch = text.match(
-    /Общий итог\s+([\d\s.,]+)\s+([\d\s.,]+)/i,
-  );
+  // Same line only: when the total is the last row of a page, a blank line and the
+  // page marker follow it, and "\s" let the weight swallow that line break (DR1265).
+  // formatNumber never puts spaces inside a number.
+  const totalMatch = text.match(/Общий итог[ \t]+([\d.,]+)[ \t]+([\d.,]+)/i);
 
   const markLines: PdfFacts["markLines"] = [];
   for (const line of text.split(/\n+/)) {

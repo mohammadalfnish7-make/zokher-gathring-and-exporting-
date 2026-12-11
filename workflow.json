@@ -1,0 +1,2047 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7ee5f9fc-4bdb-4c86-a6c3-a08ec9333b88",
+              "name": "accsess_token",
+              "value": "zfmjBfiREb12JEN1J3TjyH2U",
+              "type": "string"
+            },
+            {
+              "id": "7d784f74-f94b-4fa4-9af4-d0b0b310e2e6",
+              "name": "webhook_secret",
+              "value": "tgTjAMy54KNrKgXG9B1GTAPk",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -3776,
+        1888
+      ],
+      "id": "9ac3e50b-8294-435d-959e-e13917fbe0ab",
+      "name": "config1"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "moustafa-agent",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -3776,
+        2544
+      ],
+      "id": "16d04c96-2486-45d2-bce4-74abaf4273f1",
+      "name": "Webhook",
+      "webhookId": "b63195b1-26b3-4abe-9a3a-7f5f0dffe658"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "1c9a14ff-50ae-4869-b393-f541185308c7",
+              "leftValue": "={{ $json.body.message_type }}",
+              "rightValue": "incoming",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        -3552,
+        2544
+      ],
+      "id": "5950b4e9-f3c0-4d18-a578-20e326f9d462",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "function parseTemplate(raw) {\n  const errors = [];\n  const text = String(raw || '').replace(/\\r/g, '').replace(/[‎‏‪-‮]/g, '');\n  const lines = text.split('\\n').map((l) => l.trim()).filter(Boolean);\n\n  // \"54.5KG\", \"1,663\", \"54,5 kg\", \"\" -> number or null\n  const num = (s) => {\n    if (s == null) return null;\n    let t = String(s).replace(/kgs?/i, '').trim();\n    if (!t) return null;\n    if (/^\\d{1,3}(,\\d{3})+(\\.\\d+)?$/.test(t)) t = t.replace(/,/g, '');\n    else t = t.replace(',', '.');\n    const n = Number(t);\n    return Number.isFinite(n) ? n : NaN;\n  };\n\n  // KEY value (also \"KEY: value\", \"KEY - value\"); returns null if key missing\n  const field = (key) => {\n    const re = new RegExp('^' + key + '\\\\b\\\\s*[:\\\\-=]?\\\\s*(.*)$', 'i');\n    for (const l of lines) {\n      const m = l.match(re);\n      if (m) return m[1].trim();\n    }\n    return null;\n  };\n\n  // line 1: delivery reference, e.g. DR1264, D1240, AR096\n  const isRef = (l) => /^(AR|DR|DT|GR|D)-?\\d+$/i.test(l.replace(/\\s+/g, ''));\n  const keyRe = /^(DATE|CTN|PCS|TW|PW|NW|SHOP)\\b/i;\n  const refIdx = lines.findIndex(isRef);\n  const refLine = refIdx >= 0 ? lines[refIdx] : null;\n  const ref = refLine ? refLine.replace(/[\\s-]+/g, '').toUpperCase() : null;\n  if (!ref) errors.push('missing delivery reference (DR… / AR…) line');\n  const type = ref && ref.startsWith('AR') ? 'air' : 'sea';\n\n  // DATE 11/11/2026 -> \"11/11/2026\" (same text format the sheet already uses)\n  let date = null;\n  const d = field('DATE');\n  const dm = d && d.match(/^(\\d{1,2})[\\/.\\-](\\d{1,2})[\\/.\\-](\\d{2}|\\d{4})$/);\n  if (dm) {\n    const yyyy = dm[3].length === 2 ? '20' + dm[3] : dm[3];\n    const dd = Number(dm[1]), mm = Number(dm[2]);\n    if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) {\n      date = String(dd).padStart(2, '0') + '/' + String(mm).padStart(2, '0') + '/' + yyyy;\n    }\n  }\n  if (!date) errors.push('DATE missing or not dd/mm/yyyy');\n\n  // Customer mark = first line after the ref that is not a KEY line and has a digit.\n  //   TL4455 -> 4455 (TL is dropped)   TL 4017-5 -> \"4017-5\"\n  //   EM5565, MO001, GR001, B111, ML 77 -> copied as written\n  //   numbers with a leading zero (0002) stay text\n  let customer = null;\n  const markIdx = refIdx < 0 ? -1\n    : lines.findIndex((l, i) => i > refIdx && !keyRe.test(l) && /\\d/.test(l));\n  if (markIdx >= 0) {\n    const raw = lines[markIdx].replace(/^MARK\\s*[:\\-]?\\s*/i, '').trim();\n    const c = /^TL\\s*[:\\-]?\\s*\\d/i.test(raw) ? raw.replace(/^TL\\s*[:\\-]?\\s*/i, '') : raw.toUpperCase();\n    customer = /^[1-9]\\d*$/.test(c) ? Number(c) : c;\n  } else errors.push('missing customer mark line (TL… / EM… / MO…)');\n\n  const need = (key, label, required) => {\n    const v = field(key);\n    if (v == null) {\n      if (required) errors.push(label + ' line missing');\n      return null;\n    }\n    const n = num(v);\n    if (Number.isNaN(n)) { errors.push(label + ' is not a number: \"' + v + '\"'); return null; }\n    if (n == null && required) errors.push(label + ' has no value');\n    return n;\n  };\n  const cartons = need('CTN', 'CTN', true);\n  const pieces = need('PCS', 'PCS', false);\n  const gross = need('TW', 'TW', true);\n  const pallet = need('PW', 'PW', false);\n  const net = need('NW', 'NW', true);\n  if (type === 'air' && pieces == null) errors.push('PCS missing for air');\n  if (gross != null && net != null && net > gross) errors.push('NW is more than TW');\n\n  const shop = field('SHOP');\n  if (!shop) errors.push('SHOP missing');\n\n  // goods = free lines that are not a known key (e.g. \"PERFUME\")\n  const goods = lines.filter((l, i) => i !== refIdx && i !== markIdx && !keyRe.test(l)).join(' ') || null;\n\n  return {\n    ok: errors.length === 0,\n    errors,\n    type,\n    sheet: type === 'air' ? 'AIR SHIPMENT' : 'SEA GOODS',\n    ref, date, customer, shop: shop ? shop.toUpperCase() : null,\n    cartons, pieces, gross, pallet, net, goods,\n  };\n}\n\n// ---- n8n: runs once for each item ----\n// Accepts Chatwoot-style webhook bodies (body.content) and raw Telegram\n// updates (message / channel_post / edited_message, text or photo caption).\nconst j = $json;\nconst b = j.body || j;\nconst tg = b.message || b.edited_message || b.channel_post || b.edited_channel_post || {};\nconst text = b.content || b.text || b.caption || tg.text || tg.caption || '';\nconst p = parseTemplate(text);\n\nconst row = p.type === 'air'\n  ? {\n      'Date Received': p.date,\n      'Customer': p.customer,\n      'Company Name': p.shop,\n      'Number of Cartons': p.cartons,\n      'Gross Weight': p.gross,\n      'Net Weight': p.net,\n      'Shipment Number': p.ref,\n      'Status': '📦 WH',\n    }\n  : {\n      'DATE': p.date,\n      'Customer': p.customer,\n      'Company Name': p.shop,\n      'Number of Cartons': p.cartons,\n      'Gross Weight': p.gross,\n      'Net Weight': p.net,\n      'Shipment Number': p.ref,\n      'STAGE': '📦 WH',\n    };\n\nreturn {\n  json: {\n    ...p,\n    looksLikeTemplate: Boolean(p.ref),\n    isEdit: Boolean(b.edited_message || b.edited_channel_post),\n    tg: tg.chat ? { chat_id: tg.chat.id, thread_id: tg.message_thread_id ?? null, message_id: tg.message_id, from: [tg.from && tg.from.first_name, tg.from && tg.from.last_name].filter(Boolean).join(' ') } : null,\n    errorText: p.errors.join('; '),\n    message: text,\n    gid: p.type === 'air' ? 753179208 : 1787148023,\n    row,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3328,
+        2640
+      ],
+      "id": "00cc6590-0cc7-42fb-8b9a-f2e3aca018cc",
+      "name": "Parse template"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1f0c6a2-1d3e-4c55-9a71-0d2a6f7e1002-c",
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -3104,
+        2640
+      ],
+      "id": "26a2a496-1a1e-4529-89b9-3de677e66148",
+      "name": "Template OK?"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "13kaA58kpXnQJnrVCijWmQmx2YcjJbhf07RTUlLJ9ykQ",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.gid }}",
+          "mode": "id"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Shipment Number",
+              "lookupValue": "={{ $json.ref }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -2880,
+        2304
+      ],
+      "id": "91486838-2e36-4cbe-98fa-e2efba47194b",
+      "name": "Find same ref",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "mkUDbPbi47m1q4fI",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "13kaA58kpXnQJnrVCijWmQmx2YcjJbhf07RTUlLJ9ykQ",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Decide action').first().json.gid }}",
+          "mode": "id"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date Received",
+              "displayName": "Date Received",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Customer",
+              "displayName": "Customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Company Name",
+              "displayName": "Company Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Number of Cartons",
+              "displayName": "Number of Cartons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Gross Weight",
+              "displayName": "Gross Weight",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Net Weight",
+              "displayName": "Net Weight",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "System Code",
+              "displayName": "System Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Shipment Number",
+              "displayName": "Shipment Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -1760,
+        2208
+      ],
+      "id": "183b3060-031c-4f68-a72d-7350f55e181e",
+      "name": "Add row to Load Plan",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "mkUDbPbi47m1q4fI",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -1760,
+        2592
+      ],
+      "id": "d5cc0a9b-5605-4b85-95b3-c3f1df718291",
+      "name": "Already in sheet (skip)"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1f0c6a2-1d3e-4c55-9a71-0d2a6f7e1008-c",
+              "leftValue": "={{ $json.looksLikeTemplate || Boolean($json.prevSaved) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -2880,
+        2880
+      ],
+      "id": "81e161eb-013b-418e-a594-2dad75ed0c1e",
+      "name": "Looks like a template?"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "Time",
+              "value": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}",
+              "type": "string"
+            },
+            {
+              "id": "e2",
+              "name": "Ref",
+              "value": "={{ $json.ref }}",
+              "type": "string"
+            },
+            {
+              "id": "e3",
+              "name": "Errors",
+              "value": "={{ $json.errorText }}",
+              "type": "string"
+            },
+            {
+              "id": "e4",
+              "name": "Message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -2656,
+        2784
+      ],
+      "id": "4ad9b54a-65fa-4f55-9d12-2487d774123a",
+      "name": "Error row"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -2656,
+        2976
+      ],
+      "id": "26edf256-bc37-4b8f-81a6-f70601a0d5f2",
+      "name": "Normal chat (ignore)"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "edited_message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -3776,
+        2736
+      ],
+      "id": "1bc35611-3b40-4bf2-9f2e-e90acf231df0",
+      "name": "Telegram Trigger",
+      "webhookId": "cc936d2d-175b-4fed-90e9-aff9e798718f",
+      "credentials": {
+        "telegramApi": {
+          "id": "aAmx1pV5rTyQKbRx",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a7e1d0c2-0001-4b6e-8f31-6c2d9e0a1b01-c",
+              "leftValue": "={{ $json.action === 'review' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -2208,
+        2112
+      ],
+      "id": "c9d77793-a5e6-47ba-85e4-b9c32702dbb3",
+      "name": "Needs human review?"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "13kaA58kpXnQJnrVCijWmQmx2YcjJbhf07RTUlLJ9ykQ",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Decide action').first().json.gid }}",
+          "mode": "id"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -1760,
+        2400
+      ],
+      "id": "7bb499d7-8c58-48fc-b8a3-e82e2f90ca3d",
+      "name": "Update row in Load Plan",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "mkUDbPbi47m1q4fI",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Human review request: an edit changed the DR/AR number. NOTHING was changed in the sheet.\n// Connect your Telegram / email node to this node's output ($json.text, $json.link …).\nconst d = $('Decide action').first().json;\nconst tg = $('Take old error reply').first().json.tg || {};\nconst prev = $('Take old error reply').first().json.prevSaved || {};\n\n// Remember the requested number: once the reviewer renames the row, later edits update it automatically.\nif (tg.chat_id && tg.message_id) {\n  const store = $getWorkflowStaticData('global');\n  store.savedMsgs = store.savedMsgs || {};\n  const key = tg.chat_id + ':' + tg.message_id;\n  if (store.savedMsgs[key]) store.savedMsgs[key].pending = { ref: d.ref, gid: d.gid, at: Date.now() };\n}\n\n// SEA uses \"DATE\", AIR uses \"Date Received\" → compare them as the same column\nconst oldRow = d.oldRow ? { ...d.oldRow } : null;\nif (oldRow) {\n  if ('DATE' in d.row && !('DATE' in oldRow)) oldRow.DATE = oldRow['Date Received'];\n  if ('Date Received' in d.row && !('Date Received' in oldRow)) oldRow['Date Received'] = oldRow.DATE;\n}\nconst newRow = d.row;\nconst show = (v) => (v === undefined || v === null || v === '' ? '—' : String(v));\nconst same = (a, b) => {\n  const sa = String(a ?? '').replace(/,/g, '').trim(), sb = String(b ?? '').replace(/,/g, '').trim();\n  if (sa !== '' && sb !== '' && Number.isFinite(Number(sa)) && Number.isFinite(Number(sb))) return Number(sa) === Number(sb);\n  return sa.toUpperCase() === sb.toUpperCase();\n};\nconst changes = oldRow\n  ? Object.keys(newRow).filter((k) => k !== 'STAGE' && k !== 'Status' && !same(oldRow[k], newRow[k]))\n      .map((k) => ({ field: k, old: show(oldRow[k]), new: show(newRow[k]) }))\n  : [];\nconst link = tg.chat_id && tg.message_id\n  ? 'https://t.me/c/' + String(tg.chat_id).replace(/^-100/, '') + '/' + (tg.thread_id ? tg.thread_id + '/' : '') + tg.message_id\n  : null;\n\nconst lines = [];\nlines.push('🔎 REVIEW NEEDED: shipment number changed');\nlines.push((d.prevRef || prev.ref || '?') + ' → ' + d.ref + ' (' + d.sheet + ')' + (tg.from ? ' by ' + tg.from : ''));\nlines.push(oldRow ? 'Nothing was changed. Row ' + oldRow.row_number + ' still has ' + oldRow['Shipment Number'] + '.' : 'Nothing was changed in the sheet.');\nif (d.reason) lines.push('⚠️ ' + d.reason);\nif (changes.length) {\n  lines.push('', 'Requested changes:');\n  for (const c of changes) lines.push('• ' + c.field + ': ' + c.old + ' → ' + c.new);\n}\nif (link) lines.push('', 'Message: ' + link);\nlines.push('', 'To accept: edit row ' + (oldRow ? oldRow.row_number : '?') + ' in the sheet. Later edits of this message will then update it automatically.');\nlines.push('To reject: ask the sender to change the number back.');\n\nreturn [{\n  json: {\n    action: d.action, scenario: d.scenario, ref: d.ref, prevRef: d.prevRef, sheet: d.sheet, reason: d.reason,\n    sheetRow: oldRow ? oldRow.row_number : null,\n    changes, old: oldRow, new: newRow, newMessage: d.message, link,\n    sender: tg.from || null,\n    chat_id: tg.chat_id ?? null, thread_id: tg.thread_id ?? null, message_id: tg.message_id ?? null,\n    text: lines.join('\\n'),\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1984,
+        2016
+      ],
+      "id": "872df747-f9b1-45b7-b9aa-cd121ea19601",
+      "name": "Old vs new (review)"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse template').first().json.tg.chat_id }}",
+        "text": "=⚠️ {{ $json.Ref || 'Shipment' }} was NOT saved. Please fix:\n{{ String($json.Errors || '').split('; ').map(e => '• ' + e).join('\\n') }}\n\nJust edit your message — it will be checked again automatically.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "reply_to_message_id": "={{ $('Parse template').first().json.tg.message_id }}",
+          "message_thread_id": "={{ $('Parse template').first().json.tg.thread_id }}"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -2208,
+        2784
+      ],
+      "id": "0f3ec777-a8a2-4c1e-abcf-94a3d39e8474",
+      "name": "Send a text message",
+      "webhookId": "690ecd2a-9bd0-4f42-96e0-5ef2ce275cfe",
+      "credentials": {
+        "telegramApi": {
+          "id": "aAmx1pV5rTyQKbRx",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c41f7a10-0001-4d2e-9b7a-1e2f3a4b5c01-c",
+              "leftValue": "={{ Boolean($('Parse template').first().json.tg && $('Parse template').first().json.tg.chat_id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -2432,
+        2784
+      ],
+      "id": "c41f7a10-0001-4d2e-9b7a-1e2f3a4b5c01",
+      "name": "From Telegram?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs first for every message. Uses workflow static data (saved only in production runs of the ACTIVE workflow).\n//  1. errorReplies: bot error reply per user message → taken out here and deleted (chat stays clean;\n//     if the message is still wrong, the error path sends one fresh reply).\n//  2. savedMsgs: which DR/AR (and sheet) each Telegram message was saved as → lets an edit\n//     tell \"same shipment, number corrected\" apart from \"a different shipment\".\nconst store = $getWorkflowStaticData('global');\nstore.errorReplies = store.errorReplies || {};\nstore.savedMsgs = store.savedMsgs || {};\nconst DAY = 24 * 60 * 60 * 1000;\nfor (const [k, v] of Object.entries(store.errorReplies)) {\n  if (Date.now() - v.at > 2 * DAY) delete store.errorReplies[k]; // Telegram can't delete after 48h\n}\nfor (const [k, v] of Object.entries(store.savedMsgs)) {\n  if (Date.now() - v.at > 180 * DAY) delete store.savedMsgs[k];\n}\n\nreturn $input.all().map((item) => {\n  const tg = item.json.tg;\n  let oldReply = null;\n  let prevSaved = null;\n  if (tg && tg.chat_id && tg.message_id) {\n    const key = tg.chat_id + ':' + tg.message_id;\n    if (store.errorReplies[key]) {\n      oldReply = store.errorReplies[key];\n      delete store.errorReplies[key];\n    }\n    if (item.json.isEdit && store.savedMsgs[key]) prevSaved = store.savedMsgs[key];\n  }\n  return { json: { ...item.json, oldErrorReply: oldReply, prevSaved } };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3216,
+        2464
+      ],
+      "id": "d9e2b7a4-0001-4c3f-a8e1-7b6c5d4e3f01",
+      "name": "Take old error reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d9e2b7a4-0002-4c3f-a8e1-7b6c5d4e3f02-c",
+              "leftValue": "={{ Boolean($json.oldErrorReply) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -3104,
+        2016
+      ],
+      "id": "d9e2b7a4-0002-4c3f-a8e1-7b6c5d4e3f02",
+      "name": "Had error reply?"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "deleteMessage",
+        "chatId": "={{ $json.oldErrorReply.chat_id }}",
+        "messageId": "={{ $json.oldErrorReply.reply_id }}"
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -2880,
+        2016
+      ],
+      "id": "d9e2b7a4-0003-4c3f-a8e1-7b6c5d4e3f03",
+      "name": "Delete old error reply",
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "telegramApi": {
+          "id": "aAmx1pV5rTyQKbRx",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember which bot reply belongs to which user message, so it can be deleted after the fix.\nconst store = $getWorkflowStaticData('global');\nstore.errorReplies = store.errorReplies || {};\nconst tg = $('Parse template').first().json.tg;\nconst sent = $json.result || $json; // Telegram node output\nif (tg && sent && sent.message_id) {\n  store.errorReplies[tg.chat_id + ':' + tg.message_id] = {\n    chat_id: tg.chat_id,\n    reply_id: sent.message_id,\n    at: Date.now(),\n  };\n}\nreturn [{ json: { remembered: Boolean(sent && sent.message_id), reply_id: sent ? sent.message_id : null } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1984,
+        2784
+      ],
+      "id": "d9e2b7a4-0004-4c3f-a8e1-7b6c5d4e3f04",
+      "name": "Remember error reply"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "13kaA58kpXnQJnrVCijWmQmx2YcjJbhf07RTUlLJ9ykQ",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Take old error reply').first().json.prevSaved ? $('Take old error reply').first().json.prevSaved.gid : $('Take old error reply').first().json.gid }}",
+          "mode": "id"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Shipment Number",
+              "lookupValue": "={{ $('Take old error reply').first().json.prevSaved ? $('Take old error reply').first().json.prevSaved.ref : $('Take old error reply').first().json.ref }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -2656,
+        2304
+      ],
+      "id": "e5a1c3d2-0001-4f6b-9c2d-1a2b3c4d5e01",
+      "name": "Find previous ref",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "mkUDbPbi47m1q4fI",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// One place that decides what happens to the sheet. Shipment Number (DR…/AR…) is unique per row.\n//   append = add new row         update = overwrite one row (found by row_number, Status/STAGE kept)\n//   skip   = identical row exists block  = change nothing, tell the sender why (+ log)\n//   review = DR/AR number changed by an edit → change nothing, send link + old vs new to a person\nconst p = $('Take old error reply').first().json;\nconst rowsOf = (name) => $(name).all().map((i) => i.json).filter((r) => r['Shipment Number'] !== undefined);\nconst sameRow = rowsOf('Find same ref')[0] || null;        // row that already has the NEW number\nconst prev = p.prevSaved;                                  // what this Telegram message was saved as before\nconst prevRow = prev ? rowsOf('Find previous ref')[0] || null : null;\n\nconst norm = (v) => String(v ?? '').trim().replace(/\\s+/g, ' ').toUpperCase();\nconst same = (a, b) => {\n  const sa = String(a ?? '').replace(/,/g, '').trim(), sb = String(b ?? '').replace(/,/g, '').trim();\n  if (sa !== '' && sb !== '' && Number.isFinite(Number(sa)) && Number.isFinite(Number(sb))) return Number(sa) === Number(sb);\n  return norm(a) === norm(b);\n};\nconst identical = (r) => ['Shipment Number', 'Customer', 'Company Name', 'Number of Cartons', 'Gross Weight', 'Net Weight']\n  .every((k) => same(r[k], p.row[k]));\nconst sameOwner = (r) => same(r['Customer'], p.row['Customer']) && same(r['Company Name'], p.row['Company Name']);\nconst typeName = (gid) => (String(gid) === '753179208' ? 'AIR' : 'SEA');\n\nlet action, scenario, reason = null, target = null, oldRow = null;\n\nif (!p.isEdit) {\n  if (!sameRow)               { action = 'append'; scenario = 'N1 new shipment'; }\n  else if (identical(sameRow)) { action = 'skip';  scenario = 'N2 same shipment posted again'; target = sameRow; }\n  else {\n    action = 'block'; scenario = 'N3 number already used'; oldRow = sameRow;\n    reason = p.ref + ' already exists in the sheet (row ' + sameRow.row_number + ') with different values. To change it, edit the ORIGINAL message instead of sending a new one.';\n  }\n} else if (prev && prev.ref === p.ref && String(prev.gid) === String(p.gid)) {\n  if (sameRow) { action = 'update'; scenario = 'E1 values corrected'; target = oldRow = sameRow; }\n  else if (prev.pending) {\n    // e.g. reviewer renamed the row to the requested number, then the sender changed it back\n    action = 'review'; scenario = 'R3 number changed back after a pending change';\n    reason = p.ref + ' is no longer in the sheet (a change to ' + prev.pending.ref + ' was requested earlier). Check which number is right.';\n  }\n  else         { action = 'append'; scenario = 'E1b row was deleted from the sheet → re-added'; }\n} else if (prev) {\n  // The DR/AR number in the message changed. Never applied automatically → a person reviews it.\n  const pend = prev.pending;\n  if (pend && pend.ref === p.ref && String(pend.gid) === String(p.gid) && !prevRow && sameRow) {\n    // The reviewer already renamed the row in the sheet to the new number → normal edit from now on.\n    action = 'update'; scenario = 'R2 reviewer applied the number change → values updated'; target = oldRow = sameRow;\n  } else {\n    action = 'review'; scenario = 'R1 number changed → human review'; oldRow = prevRow;\n    const notes = [];\n    if (String(prev.gid) !== String(p.gid)) notes.push('Moves ' + typeName(prev.gid) + ' → ' + typeName(p.gid) + ': the row must be moved to the ' + p.sheet + ' sheet.');\n    if (sameRow) notes.push(p.ref + ' already belongs to ANOTHER shipment (row ' + sameRow.row_number + ', customer ' + sameRow['Customer'] + ' / ' + sameRow['Company Name'] + '). Probably a typo.');\n    if (!prevRow) notes.push(prev.ref + ' is no longer in the sheet.');\n    reason = notes.join(' ');\n  }\n} else {\n  // Edit, but this message was never saved by the workflow (first version had errors,\n  // or it was saved before this tracking existed / memory was reset).\n  if (!sameRow)              { action = 'append'; scenario = 'E2a first valid version → added'; }\n  else if (sameOwner(sameRow)) { action = 'update'; scenario = 'E2b untracked message, same customer+shop → updated'; target = oldRow = sameRow; }\n  else {\n    action = 'block'; scenario = 'E2c number exists with another customer/shop'; oldRow = sameRow;\n    reason = p.ref + ' already exists in the sheet (row ' + sameRow.row_number + ') for customer ' + sameRow['Customer'] + ' / ' + sameRow['Company Name'] + '. Nothing was changed — check the number.';\n  }\n}\n\nconst row = { ...p.row };\nif (action === 'update') { delete row.STAGE; delete row.Status; }\n\nreturn [{\n  json: {\n    action, scenario, reason,\n    isEdit: p.isEdit,\n    ref: p.ref, prevRef: prev ? prev.ref : null, sheet: p.sheet, gid: p.gid,\n    rowNumber: target ? target.row_number : null,\n    row, oldRow,\n    // fields used by \"Error row\" when action = block\n    errorText: reason, message: p.message,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2432,
+        2304
+      ],
+      "id": "e5a1c3d2-0002-4f6b-9c2d-1a2b3c4d5e02",
+      "name": "Decide action"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e5a1c3d2-sw0",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "append",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "append"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e5a1c3d2-sw1",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "update",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "update"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e5a1c3d2-sw2",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "skip",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skip"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e5a1c3d2-sw3",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "block",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "block"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -2208,
+        2400
+      ],
+      "id": "e5a1c3d2-0003-4f6b-9c2d-1a2b3c4d5e03",
+      "name": "Action"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $json.row }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1984,
+        2208
+      ],
+      "id": "e5a1c3d2-0004-4f6b-9c2d-1a2b3c4d5e04",
+      "name": "Row to append"
+    },
+    {
+      "parameters": {
+        "jsCode": "// row_number pins the exact sheet row, so a renamed shipment number still updates the original row.\nreturn [{ json: { row_number: $json.rowNumber, ...$json.row } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1984,
+        2400
+      ],
+      "id": "e5a1c3d2-0005-4f6b-9c2d-1a2b3c4d5e05",
+      "name": "Row to update"
+    },
+    {
+      "parameters": {
+        "jsCode": "// This Telegram message is now in the sheet as <ref> → remember it, so a later edit finds the same row.\nconst d = $('Decide action').first().json;\nconst tg = $('Take old error reply').first().json.tg;\nif (tg && tg.chat_id && tg.message_id) {\n  const store = $getWorkflowStaticData('global');\n  store.savedMsgs = store.savedMsgs || {};\n  store.savedMsgs[tg.chat_id + ':' + tg.message_id] = { ref: d.ref, gid: d.gid, at: Date.now() };\n}\nreturn [{ json: { remembered: Boolean(tg), ref: d.ref, action: d.action } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1536,
+        2400
+      ],
+      "id": "e5a1c3d2-0006-4f6b-9c2d-1a2b3c4d5e06",
+      "name": "Remember saved message"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides which topic a message belongs to → $json._topic.key (used by \"Route by topic\").\n//  1. IDS: known topic ids (message_thread_id). Add an id here when you know it — this always wins.\n//  2. Otherwise the topic NAME is matched by keywords. Telegram only sends the name the topic had when it was\n//     CREATED (reply_to_message.forum_topic_created.name), so keywords are loose on purpose.\n//  3. A matched id is remembered (static data, active workflow only), so replies inside the topic route too.\n// Find an id: long-press a message in the topic → Copy Link → t.me/c/1759709046/<TOPIC ID>/<message id>\nconst IDS = {\n  3: 'deliveries',\n  28347: 'air_deliveries',\n};\nconst NAME_RULES = [            // first match wins — keep specific rules above general ones\n  [/picture|photo/, 'air_pictures'],\n  [/container|loading/, 'container_loading'],\n  [/damage|missing/, 'damaged_missing'],\n  [/expense/, 'company_expenses'],\n  [/exit.*return/, 'exit_returns'],\n  [/exit.*submi/, 'exit_submissions'],\n  [/uae|kjs/, 'uae_coo'],\n  [/\\btr\\b.*invoice|turk/, 'tr_invoices'],\n  [/coo/, 'invoices_coo'],\n  [/good.*desc/, 'goods_description'],\n  [/^air (deliver|shipment)/, 'air_deliveries'],\n  [/^deliver/, 'deliveries'],\n  [/^shipments?$/, 'shipment'],\n];\n\nconst store = $getWorkflowStaticData('global');\nstore.topicIds = store.topicIds || {};\n\nreturn $input.all().map((item) => {\n  const u = item.json;\n  const m = u.message || u.edited_message || {};\n  const thread = m.message_thread_id ?? null;\n  const created = m.reply_to_message && m.reply_to_message.forum_topic_created;\n  const renamed = m.forum_topic_edited && m.forum_topic_edited.name;\n  const name = (renamed || (created && created.name) || '').trim();\n  let key = null, source = null;\n  if (thread && IDS[thread]) { key = IDS[thread]; source = 'id'; }\n  else if (!thread || !m.is_topic_message) { key = 'general'; source = 'no topic'; }\n  else {\n    const lower = name.toLowerCase();\n    const rule = lower ? NAME_RULES.find(([re]) => re.test(lower)) : null;\n    if (rule) { key = rule[1]; source = 'name'; store.topicIds[thread] = { key, name, at: Date.now() }; }\n    else if (store.topicIds[thread]) { key = store.topicIds[thread].key; source = 'remembered id'; }\n    else { key = 'unknown'; source = 'not recognised'; }\n  }\n  return { json: { ...u, _topic: { key, name: name || null, thread_id: thread, source } } };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3552,
+        2736
+      ],
+      "id": "7b1d2e30-0001-4c6e-9f40-3d2e1c0b9a01",
+      "name": "Topic map"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0002-4c6e-9f40-3d2e1c0b9a02",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "deliveries",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Deliveries (DR)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0003-4c6e-9f40-3d2e1c0b9a03",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "air_deliveries",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Air deliveries (AR)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0004-4c6e-9f40-3d2e1c0b9a04",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "container_loading",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Container Loading"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0005-4c6e-9f40-3d2e1c0b9a05",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "damaged_missing",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Damaged & Missing"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0006-4c6e-9f40-3d2e1c0b9a06",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "air_pictures",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Air shipment pictures"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0007-4c6e-9f40-3d2e1c0b9a07",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "company_expenses",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Company expenses"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0008-4c6e-9f40-3d2e1c0b9a08",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "exit_returns",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Exit Returns"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0009-4c6e-9f40-3d2e1c0b9a09",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "exit_submissions",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Exit Submissions"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0010-4c6e-9f40-3d2e1c0b9a10",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "invoices_coo",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Invoices with COO"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0011-4c6e-9f40-3d2e1c0b9a11",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "tr_invoices",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "TR invoices"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0012-4c6e-9f40-3d2e1c0b9a12",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "uae_coo",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "UAE COO & KJS Invoices"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0013-4c6e-9f40-3d2e1c0b9a13",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "shipment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Shipment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0014-4c6e-9f40-3d2e1c0b9a14",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "goods_description",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Good's description"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7b1d2e30-0015-4c6e-9f40-3d2e1c0b9a15",
+                    "leftValue": "={{ $json._topic.key }}",
+                    "rightValue": "general",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "General"
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unknown topic"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -3552,
+        3088
+      ],
+      "id": "7b1d2e30-0016-4c6e-9f40-3d2e1c0b9a16",
+      "name": "Route by topic"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Container Loading — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'container_loading',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        3184
+      ],
+      "id": "7b1d2e30-0017-4c6e-9f40-3d2e1c0b9a17",
+      "name": "Container Loading process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Damaged & Missing — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'damaged_missing',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        3344
+      ],
+      "id": "7b1d2e30-0018-4c6e-9f40-3d2e1c0b9a18",
+      "name": "Damaged & Missing process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Air shipment pictures — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'air_pictures',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        3504
+      ],
+      "id": "7b1d2e30-0019-4c6e-9f40-3d2e1c0b9a19",
+      "name": "Air shipment pictures process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Company expenses — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'company_expenses',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        3664
+      ],
+      "id": "7b1d2e30-0020-4c6e-9f40-3d2e1c0b9a20",
+      "name": "Company expenses process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Exit Returns — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'exit_returns',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        3824
+      ],
+      "id": "7b1d2e30-0021-4c6e-9f40-3d2e1c0b9a21",
+      "name": "Exit Returns process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Exit Submissions — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'exit_submissions',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        3984
+      ],
+      "id": "7b1d2e30-0022-4c6e-9f40-3d2e1c0b9a22",
+      "name": "Exit Submissions process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Invoices with COO — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'invoices_coo',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        4144
+      ],
+      "id": "7b1d2e30-0023-4c6e-9f40-3d2e1c0b9a23",
+      "name": "Invoices with COO process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// TR invoices — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'tr_invoices',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        4304
+      ],
+      "id": "7b1d2e30-0024-4c6e-9f40-3d2e1c0b9a24",
+      "name": "TR invoices process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// UAE COO & KJS Invoices — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'uae_coo',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        4464
+      ],
+      "id": "7b1d2e30-0025-4c6e-9f40-3d2e1c0b9a25",
+      "name": "UAE COO & KJS Invoices process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Shipment — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'shipment',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        4624
+      ],
+      "id": "7b1d2e30-0026-4c6e-9f40-3d2e1c0b9a26",
+      "name": "Shipment process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Good's description — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'goods_description',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        4784
+      ],
+      "id": "7b1d2e30-0027-4c6e-9f40-3d2e1c0b9a27",
+      "name": "Good's description process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// General — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'general',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        4944
+      ],
+      "id": "7b1d2e30-0028-4c6e-9f40-3d2e1c0b9a28",
+      "name": "General process"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Unknown topic (add its id to IDS in \"Topic map\") — topic process (TODO: tell Claude what this topic should do).\n// Input: the raw Telegram update + $json._topic. Output below = clean fields every process can use.\nconst u = $json;\nconst m = u.message || u.edited_message || {};\nconst chat = m.chat || {};\nconst photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null; // biggest size\nreturn {\n  json: {\n    process: 'unknown',\n    topic: u._topic,\n    isEdit: Boolean(u.edited_message),\n    from: [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' '),\n    date: m.date ? new Date(m.date * 1000).toISOString() : null,\n    text: m.text || m.caption || '',\n    photo_file_id: photo ? photo.file_id : null,\n    document: m.document ? { file_id: m.document.file_id, file_name: m.document.file_name || null, mime_type: m.document.mime_type || null } : null,\n    reply_to_message_id: m.reply_to_message && !m.reply_to_message.forum_topic_created ? m.reply_to_message.message_id : null,\n    tg: { chat_id: chat.id ?? null, thread_id: m.message_thread_id ?? null, message_id: m.message_id ?? null },\n    link: chat.id && m.message_id ? 'https://t.me/c/' + String(chat.id).replace(/^-100/, '') + '/' + (m.message_thread_id ? m.message_thread_id + '/' : '') + m.message_id : null,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3104,
+        5104
+      ],
+      "id": "7b1d2e30-0029-4c6e-9f40-3d2e1c0b9a29",
+      "name": "Unknown topic (find id)"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Parse template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse template": {
+      "main": [
+        [
+          {
+            "node": "Take old error reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Template OK?": {
+      "main": [
+        [
+          {
+            "node": "Find same ref",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Looks like a template?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find same ref": {
+      "main": [
+        [
+          {
+            "node": "Find previous ref",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Looks like a template?": {
+      "main": [
+        [
+          {
+            "node": "Error row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normal chat (ignore)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error row": {
+      "main": [
+        [
+          {
+            "node": "Log to N8N ERRORS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "From Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Topic map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Telegram?": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Take old error reply": {
+      "main": [
+        [
+          {
+            "node": "Template OK?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Had error reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Had error reply?": {
+      "main": [
+        [
+          {
+            "node": "Delete old error reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a text message": {
+      "main": [
+        [
+          {
+            "node": "Remember error reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find previous ref": {
+      "main": [
+        [
+          {
+            "node": "Decide action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide action": {
+      "main": [
+        [
+          {
+            "node": "Action",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Needs human review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action": {
+      "main": [
+        [
+          {
+            "node": "Row to append",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Row to update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already in sheet (skip)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row to append": {
+      "main": [
+        [
+          {
+            "node": "Add row to Load Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row to update": {
+      "main": [
+        [
+          {
+            "node": "Update row in Load Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add row to Load Plan": {
+      "main": [
+        [
+          {
+            "node": "Remember saved message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row in Load Plan": {
+      "main": [
+        [
+          {
+            "node": "Remember saved message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already in sheet (skip)": {
+      "main": [
+        [
+          {
+            "node": "Remember saved message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs human review?": {
+      "main": [
+        [
+          {
+            "node": "Old vs new (review)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Topic map": {
+      "main": [
+        [
+          {
+            "node": "Route by topic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by topic": {
+      "main": [
+        [
+          {
+            "node": "Parse template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Container Loading process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Damaged & Missing process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Air shipment pictures process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Company expenses process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Exit Returns process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Exit Submissions process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invoices with COO process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "TR invoices process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "UAE COO & KJS Invoices process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shipment process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Good's description process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "General process",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown topic (find id)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {
+    "Webhook": [
+      {
+        "headers": {
+          "host": "n8n.dev.karamalarab.com",
+          "user-agent": "Ruby",
+          "content-length": "3031",
+          "accept": "application/json",
+          "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+          "content-type": "application/json",
+          "x-chatwoot-delivery": "acf60ec1-868a-4a08-9fdf-f07798deb4f6",
+          "x-chatwoot-signature": "sha256=2a8b1247ba009e05b8ba8af72665536ab3f35dd3ce4ec6c033b7ed2de1b9ae11",
+          "x-chatwoot-timestamp": "1794661887",
+          "x-forwarded-for": "172.16.1.1",
+          "x-forwarded-host": "n8n.dev.karamalarab.com",
+          "x-forwarded-port": "443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-server": "d76d3dc94f6f",
+          "x-real-ip": "172.16.1.1"
+        },
+        "params": {},
+        "query": {},
+        "body": {
+          "account": {
+            "id": 1,
+            "name": "karam-alarab"
+          },
+          "additional_attributes": {},
+          "content_attributes": {},
+          "content_type": "text",
+          "content": "DR1266\nDATE 14/11/2026\nTL1333\nCTN 115\nTW  2766 KG\nPW  60  KG\nNW  2706 KG \nSHOP AFNAN \nPERFUME",
+          "conversation": {
+            "additional_attributes": {
+              "chat_id": 9249297511,
+              "business_connection_id": null
+            },
+            "can_reply": true,
+            "channel": "Channel::Telegram",
+            "contact_inbox": {
+              "id": 2,
+              "contact_id": 2,
+              "inbox_id": 1,
+              "source_id": "9249297511",
+              "created_at": "2026-11-14T09:50:04.707Z",
+              "updated_at": "2026-11-14T09:50:04.707Z",
+              "hmac_verified": false,
+              "pubsub_token": "Psc5LMLPpJqr65GE1Cue8SK7"
+            },
+            "id": 2,
+            "inbox_id": 1,
+            "messages": [
+              {
+                "id": 12,
+                "content": "DR1266\nDATE 14/11/2026\nTL1333\nCTN 115\nTW  2766 KG\nPW  60  KG\nNW  2706 KG \nSHOP AFNAN \nPERFUME",
+                "account_id": 1,
+                "inbox_id": 1,
+                "conversation_id": 2,
+                "message_type": 0,
+                "created_at": 1794661887,
+                "updated_at": "2026-11-14T13:11:27.431Z",
+                "private": false,
+                "status": "sent",
+                "source_id": "12",
+                "content_type": "text",
+                "content_attributes": {},
+                "sender_type": "Contact",
+                "sender_id": 2,
+                "external_source_ids": {},
+                "additional_attributes": {},
+                "processed_message_content": "DR1266\nDATE 14/11/2026\nTL1333\nCTN 115\nTW  2766 KG\nPW  60  KG\nNW  2706 KG \nSHOP AFNAN \nPERFUME",
+                "sentiment": {},
+                "conversation": {
+                  "assignee_id": null,
+                  "unread_count": 6,
+                  "last_activity_at": 1794661887,
+                  "contact_inbox": {
+                    "source_id": "9249297511"
+                  }
+                },
+                "sender": {
+                  "additional_attributes": {
+                    "username": null,
+                    "language_code": "en",
+                    "social_telegram_user_id": 9249297511,
+                    "social_telegram_user_name": null
+                  },
+                  "custom_attributes": {},
+                  "email": null,
+                  "id": 2,
+                  "identifier": null,
+                  "name": "Mohammad Alfnish",
+                  "phone_number": null,
+                  "thumbnail": "",
+                  "blocked": false,
+                  "contact_type": "lead",
+                  "type": "contact",
+                  "company_id": null
+                }
+              }
+            ],
+            "labels": [],
+            "meta": {
+              "sender": {
+                "additional_attributes": {
+                  "username": null,
+                  "language_code": "en",
+                  "social_telegram_user_id": 9249297511,
+                  "social_telegram_user_name": null
+                },
+                "custom_attributes": {},
+                "email": null,
+                "id": 2,
+                "identifier": null,
+                "name": "Mohammad Alfnish",
+                "phone_number": null,
+                "thumbnail": "",
+                "blocked": false,
+                "contact_type": "lead",
+                "type": "contact",
+                "company_id": null
+              },
+              "assignee": null,
+              "assignee_type": null,
+              "team": null,
+              "hmac_verified": false
+            },
+            "status": "open",
+            "custom_attributes": {},
+            "snoozed_until": null,
+            "unread_count": 6,
+            "first_reply_created_at": "2026-11-14T09:50:49.301Z",
+            "priority": null,
+            "waiting_since": 1794659078,
+            "agent_last_seen_at": 1794659106,
+            "contact_last_seen_at": 0,
+            "last_activity_at": 1794661887,
+            "timestamp": 1794661887,
+            "created_at": 1794649805,
+            "updated_at": 1794661887.4391742,
+            "account": {
+              "id": 1,
+              "name": "karam-alarab"
+            }
+          },
+          "created_at": "2026-11-14T13:11:27.431Z",
+          "id": 12,
+          "inbox": {
+            "id": 1,
+            "name": "mustafa_karam_bot"
+          },
+          "message_type": "incoming",
+          "private": false,
+          "sender": {
+            "account": {
+              "id": 1,
+              "name": "karam-alarab"
+            },
+            "additional_attributes": {
+              "username": null,
+              "language_code": "en",
+              "social_telegram_user_id": 9249297511,
+              "social_telegram_user_name": null
+            },
+            "avatar": "",
+            "custom_attributes": {},
+            "email": null,
+            "id": 2,
+            "identifier": null,
+            "name": "Mohammad Alfnish",
+            "phone_number": null,
+            "thumbnail": "",
+            "blocked": false,
+            "contact_type": "lead"
+          },
+          "source_id": "12",
+          "event": "message_created"
+        },
+        "webhookUrl": "https://n8n.dev.karamalarab.com/webhook/moustafa-agent",
+        "executionMode": "production"
+      }
+    ],
+    "Telegram Trigger": [
+      {
+        "update_id": 912609635,
+        "edited_message": {
+          "message_id": 62758,
+          "from": {
+            "id": 6756156452,
+            "is_bot": false,
+            "first_name": "Hh",
+            "last_name": "Hh",
+            "username": "mohammad_alfnish",
+            "language_code": "en"
+          },
+          "chat": {
+            "id": -1001759709046,
+            "title": "Karam Al Arab",
+            "is_forum": true,
+            "type": "supergroup"
+          },
+          "date": 1794752747,
+          "edit_date": 1794754174,
+          "message_thread_id": 28347,
+          "reply_to_message": {
+            "message_id": 28347,
+            "from": {
+              "id": 7905202922,
+              "is_bot": false,
+              "first_name": "Husnain",
+              "last_name": "Ali"
+            },
+            "chat": {
+              "id": -1001759709046,
+              "title": "Karam Al Arab",
+              "is_forum": true,
+              "type": "supergroup"
+            },
+            "date": 1756900763,
+            "message_thread_id": 28347,
+            "forum_topic_created": {
+              "name": "Air shipment",
+              "icon_color": 16749490,
+              "icon_custom_emoji_id": "5348436127038579546"
+            },
+            "is_topic_message": true
+          },
+          "text": "AR6666667778889999\nDATE 14/11/2026\nTL1111\nCTN 3\nPCS  710\nTW  85.5  KG\nPW  KG\nNW  89.5 KG \nSHOP OCEAN OF SCENTS\nPERFUME\nNote this for test only",
+          "is_topic_message": true
+        }
+      }
+    ]
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "6bc3d8772b1a04d613a805316c2cdd8ba60362cce2920d932d4203c841b27ed2"
+  }
+}

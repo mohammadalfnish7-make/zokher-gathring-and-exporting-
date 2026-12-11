@@ -3,7 +3,7 @@ import path from "path";
 import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { fontsDir } from "../paths";
-import type { LineNotes, PivotResult } from "../types";
+import { isPaymentFlag, PAYMENT_FLAGS, type LineNotes, type PaymentFlag, type PivotResult } from "../types";
 import { formatNumber } from "./normalize";
 
 const PAGE_WIDTH = 595.28; // A4
@@ -36,7 +36,42 @@ const COLORS = {
   lineNoteBg: rgb(1, 0.985, 0.94),
   markBg: rgb(0.99, 0.89, 0.89),
   markText: rgb(0.72, 0.07, 0.07),
+  flagPaid: rgb(0.08, 0.5, 0.24),
+  flagUnpaid: rgb(0.78, 0.12, 0.12),
+  flagException: rgb(0.85, 0.47, 0.02),
+  flagOutline: rgb(1, 1, 1),
 };
+
+/**
+ * Payment flags are DRAWN shapes, never text, so the PDF verifier reads exactly
+ * the same customer names and numbers with or without flags. Each flag has its
+ * own shape so it still reads on a black-and-white printer.
+ */
+const FLAG_SIZE = 8;
+const FLAG_SPACE = FLAG_SIZE + 6;
+const FLAG_LABELS: Record<PaymentFlag, string> = {
+  paid: "Paid",
+  unpaid: "Unpaid",
+  exception: "Exception",
+};
+
+function drawFlagMarker(page: PDFPage, flag: PaymentFlag, x: number, bottom: number) {
+  const s = FLAG_SIZE;
+  const common = { borderColor: COLORS.flagOutline, borderWidth: 0.6 };
+  if (flag === "paid") {
+    page.drawCircle({ x: x + s / 2, y: bottom + s / 2, size: s / 2, color: COLORS.flagPaid, ...common });
+  } else if (flag === "unpaid") {
+    page.drawRectangle({ x, y: bottom, width: s, height: s, color: COLORS.flagUnpaid, ...common });
+  } else {
+    // SVG paths are drawn downwards from (x, y): y is the triangle's top edge
+    page.drawSvgPath(`M ${s / 2} 0 L ${s} ${s} L 0 ${s} Z`, {
+      x,
+      y: bottom + s,
+      color: COLORS.flagException,
+      ...common,
+    });
+  }
+}
 
 /**
  * Every visual line of a line note starts with one of these non-ASCII markers,
@@ -111,6 +146,13 @@ export async function renderPivotPdf(
         ? `${pivot.drCode} -`
         : `${pivot.drCode}-`
       : pivot.drCode;
+  const flagOf = (mark: string): PaymentFlag | null => {
+    const flag = lineNotes[mark]?.flag;
+    return isPaymentFlag(flag) ? flag : null;
+  };
+  // Reserve the marker column for every customer once any customer is flagged,
+  // so all customer names stay aligned.
+  const hasFlags = pivot.marks.some((m) => flagOf(m.mark) !== null);
 
   const ensureSpace = (needed: number) => {
     if (y - needed < MARGIN) {
@@ -141,6 +183,7 @@ export async function renderPivotPdf(
     weight: string;
     kind: "mark" | "shop" | "total" | "header";
     indent?: number;
+    flag?: PaymentFlag | null;
   }) => {
     const height = opts.kind === "header" ? HEADER_H : ROW_H;
     ensureSpace(height + 2);
@@ -199,7 +242,14 @@ export async function renderPivotPdf(
     });
 
     const baseline = rowBottom + (height - size) / 2;
-    const indent = opts.indent ?? 0;
+    let indent = opts.indent ?? 0;
+    if (opts.kind === "mark" && hasFlags) {
+      if (opts.flag) {
+        // Sit on the text baseline so the marker lines up with the digits
+        drawFlagMarker(page, opts.flag, COL_NAME_X + indent, baseline + 0.5);
+      }
+      indent += FLAG_SPACE;
+    }
     const label = fitText(
       opts.label,
       labelFont,
@@ -334,16 +384,19 @@ export async function renderPivotPdf(
       label: mark.displayMark,
       cartons: formatNumber(mark.cartons),
       weight: formatNumber(mark.weight),
+      flag: flagOf(mark.mark),
     });
     const notes = lineNotes[mark.mark];
-    if (notes?.note?.trim()) drawLineNote(notes.note.trim(), 12);
+    // Keep shops and notes indented under customer names that moved right for the marker
+    const shift = hasFlags ? FLAG_SPACE : 0;
+    if (notes?.note?.trim()) drawLineNote(notes.note.trim(), 12 + shift);
     for (const shop of mark.shops) {
       drawRow({
         kind: "shop",
         label: shop.shop,
         cartons: formatNumber(shop.cartons),
         weight: formatNumber(shop.weight),
-        indent: 14,
+        indent: 14 + shift,
       });
       // Driver PDF merges shops into one N/A line and hides shop names, so all
       // shop notes of the mark go under that line, without the shop name.
@@ -356,7 +409,7 @@ export async function renderPivotPdf(
               .map(([, text]) => text)
           : [notes?.shops?.[shop.shop] ?? ""];
       for (const text of shopNotes) {
-        if (text.trim()) drawLineNote(text.trim(), 26);
+        if (text.trim()) drawLineNote(text.trim(), 26 + shift);
       }
     }
   }
@@ -367,6 +420,22 @@ export async function renderPivotPdf(
     cartons: formatNumber(pivot.totalCartons),
     weight: formatNumber(pivot.totalWeight),
   });
+
+  if (hasFlags) {
+    // Legend: words only, no numbers, so the verifier never reads it as a row
+    const legendSize = 8.5;
+    ensureSpace(20);
+    y -= 14;
+    let x = COL_NAME_X;
+    page.drawText("Payment:", { x, y, size: legendSize, font: bold, color: COLORS.ink });
+    x += bold.widthOfTextAtSize("Payment:", legendSize) + 10;
+    for (const flag of PAYMENT_FLAGS) {
+      drawFlagMarker(page, flag, x, y - 0.5);
+      x += FLAG_SPACE;
+      page.drawText(FLAG_LABELS[flag], { x, y, size: legendSize, font: regular, color: COLORS.ink });
+      x += regular.widthOfTextAtSize(FLAG_LABELS[flag], legendSize) + 14;
+    }
+  }
 
   // Comment block under the table: extracted notes + human-written comments
   y -= 14;

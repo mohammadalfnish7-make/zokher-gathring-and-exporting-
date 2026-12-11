@@ -5,7 +5,7 @@ import { pdfsDir, uploadsDir } from "../paths";
 import { parseExcelBuffer } from "./parseExcel";
 import { buildPivot, toDriverPivot, type MarkAliases } from "./pivot";
 import { renderPivotPdf } from "./renderPdf";
-import type { LineNotes, PivotResult } from "../types";
+import { isPaymentFlag, type LineNotes, type PivotResult } from "../types";
 import type { ConversionStatus } from "@prisma/client";
 
 async function ensureDirs() {
@@ -63,13 +63,21 @@ export function parseLineNotes(json: string): LineNotes {
   }
 }
 
-/** Drop blank notes so the stored JSON only holds lines that have text. */
+/**
+ * Drop blank notes and unknown flags so the stored JSON only holds lines that
+ * have text or a payment flag.
+ */
 export function cleanLineNotes(input: unknown): LineNotes {
   const out: LineNotes = {};
   if (!input || typeof input !== "object") return out;
   for (const [mark, entry] of Object.entries(input as Record<string, unknown>)) {
     if (!entry || typeof entry !== "object") continue;
-    const { note, shops } = entry as { note?: unknown; shops?: unknown };
+    const { note, shops, flag } = entry as {
+      note?: unknown;
+      shops?: unknown;
+      flag?: unknown;
+    };
+    const cleanFlag = isPaymentFlag(flag) ? flag : null;
     const cleanNote = typeof note === "string" ? note.trim() : "";
     const cleanShops: Record<string, string> = {};
     if (shops && typeof shops === "object") {
@@ -79,10 +87,13 @@ export function cleanLineNotes(input: unknown): LineNotes {
         }
       }
     }
-    if (!cleanNote && Object.keys(cleanShops).length === 0) continue;
+    if (!cleanNote && Object.keys(cleanShops).length === 0 && !cleanFlag) {
+      continue;
+    }
     out[mark] = {
       ...(cleanNote ? { note: cleanNote } : {}),
       ...(Object.keys(cleanShops).length ? { shops: cleanShops } : {}),
+      ...(cleanFlag ? { flag: cleanFlag } : {}),
     };
   }
   return out;

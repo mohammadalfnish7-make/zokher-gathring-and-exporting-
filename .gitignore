@@ -54,3 +54,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Postman exports hold real API keys (Maytapi token)
+*.postman_collection.json
+*.postman_environment.json

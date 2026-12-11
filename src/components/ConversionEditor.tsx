@@ -6,9 +6,21 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { StatusBadge } from "./StatusBadge";
 import { formatNumber } from "@/lib/conversion/normalize";
 import type { SerializedConversion } from "@/lib/conversion/serialize";
-import type { LineNotes, PivotResult, VerificationError } from "@/lib/types";
+import {
+  PAYMENT_FLAGS,
+  type LineNotes,
+  type PaymentFlag,
+  type PivotResult,
+  type VerificationError,
+} from "@/lib/types";
 
 const NOTE_AUTOSAVE_MS = 1200;
+const FLAG_AUTOSAVE_MS = 400;
+const FLAG_LABELS: Record<PaymentFlag, string> = {
+  paid: "Paid",
+  unpaid: "Unpaid",
+  exception: "Exception",
+};
 
 export function ConversionEditor({
   conversion,
@@ -139,6 +151,34 @@ export function ConversionEditor({
     );
   }
 
+  // Payment flag per customer: click to set, click the same flag again to clear.
+  // Saved through the same autosave as notes (short delay so quick clicks batch).
+  function toggleFlag(mark: string, flag: PaymentFlag) {
+    const prev = lineNotesRef.current;
+    const entry = { ...(prev[mark] ?? {}) };
+    if (entry.flag === flag) delete entry.flag;
+    else entry.flag = flag;
+    const next = { ...prev, [mark]: entry };
+    lineNotesRef.current = next;
+    setLineNotes(next);
+    noteDirty.current = true;
+    setNoteStatus("pending");
+    if (noteTimer.current) window.clearTimeout(noteTimer.current);
+    noteTimer.current = window.setTimeout(
+      () => void flushLineNotes(),
+      FLAG_AUTOSAVE_MS,
+    );
+  }
+
+  const flagCounts = useMemo(() => {
+    const counts = { paid: 0, unpaid: 0, exception: 0, none: 0 };
+    for (const mark of pivot.marks) {
+      const flag = lineNotes[mark.mark]?.flag;
+      counts[flag && PAYMENT_FLAGS.includes(flag) ? flag : "none"] += 1;
+    }
+    return counts;
+  }, [pivot.marks, lineNotes]);
+
   // Switching tabs/leaving the page: send unsaved notes before unmount.
   useEffect(() => {
     const id = conversion.id;
@@ -216,6 +256,49 @@ export function ConversionEditor({
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verify failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // WhatsApp: numbers are prefilled from WHATSAPP_RECIPIENTS the first time the panel opens
+  const [waOpen, setWaOpen] = useState(false);
+  const [waNumbers, setWaNumbers] = useState("");
+  const [waConfigured, setWaConfigured] = useState<boolean | null>(null);
+  const [waResults, setWaResults] = useState<
+    { number: string; ok: boolean; error?: string }[] | null
+  >(null);
+
+  async function openWhatsApp() {
+    setWaOpen((open) => !open);
+    setWaResults(null);
+    if (waConfigured !== null) return;
+    try {
+      const res = await fetch(`/api/conversions/${conversion.id}/whatsapp`);
+      const json = (await res.json()) as { configured: boolean; defaultNumbers: string[] };
+      setWaConfigured(json.configured);
+      setWaNumbers((typed) => typed || json.defaultNumbers.map((n) => `+${n}`).join(", "));
+    } catch {
+      setWaConfigured(false);
+    }
+  }
+
+  async function sendWhatsApp() {
+    setBusy("whatsapp");
+    setError(null);
+    setWaResults(null);
+    try {
+      const res = await fetch(`/api/conversions/${conversion.id}/whatsapp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ numbers: waNumbers }),
+      });
+      const json = await res.json();
+      if (!res.ok && res.status !== 207) throw new Error(json.error || "Sending failed");
+      setWaResults(json.results);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sending failed");
     } finally {
       setBusy(null);
     }
@@ -333,8 +416,21 @@ export function ConversionEditor({
       </div>
 
       <section className="panel flex min-h-0 flex-1 flex-col overflow-hidden p-2.5">
-        <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
+        <div className="mb-1.5 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Pivot preview</h2>
+          <div className="flag-counts" aria-label="Payment flags">
+            {PAYMENT_FLAGS.map((flag) => (
+              <span key={flag} className="flag-count">
+                <FlagShape flag={flag} />
+                {FLAG_LABELS[flag]} <b>{flagCounts[flag]}</b>
+              </span>
+            ))}
+            <span
+              className={`flag-count ${flagCounts.none ? "flag-count-open" : ""}`}
+            >
+              Not set <b>{flagCounts.none}</b>
+            </span>
+          </div>
           <span
             className={`text-[11px] ${
               noteStatus === "error"
@@ -343,14 +439,14 @@ export function ConversionEditor({
             }`}
           >
             {noteStatus === "pending"
-              ? "Notes: unsaved…"
+              ? "Notes & flags: unsaved…"
               : noteStatus === "saving"
-                ? "Notes: saving & regenerating PDFs…"
+                ? "Notes & flags: saving & regenerating PDFs…"
                 : noteStatus === "saved"
-                  ? "Notes saved to PDFs"
+                  ? "Notes & flags saved to PDFs"
                   : noteStatus === "error"
-                    ? "Notes: save failed, retrying…"
-                    : "Write a note under any line — saves automatically"}
+                    ? "Notes & flags: save failed, retrying…"
+                    : "Set a payment flag or write a note — saves automatically"}
           </span>
         </div>
         <div className="pivot-scroll">
@@ -371,7 +467,16 @@ export function ConversionEditor({
                 return pivot.marks.map((mark) => (
                   <Fragment key={mark.mark}>
                     <tr className={`mark-row data-row ${zebra()}`}>
-                      <td>{mark.displayMark}</td>
+                      <td>
+                        <div className="mark-cell">
+                          <span>{mark.displayMark}</span>
+                          <FlagButtons
+                            label={mark.displayMark}
+                            value={lineNotes[mark.mark]?.flag}
+                            onToggle={(flag) => toggleFlag(mark.mark, flag)}
+                          />
+                        </div>
+                      </td>
                       <td className="num">{formatNumber(mark.cartons)}</td>
                       <td className="num">{formatNumber(mark.weight)}</td>
                     </tr>
@@ -428,6 +533,20 @@ export function ConversionEditor({
           >
             {canDownload ? "Download PDFs" : "PDFs locked"}
           </button>
+          <button
+            type="button"
+            className="btn btn-secondary !px-3 !py-1.5 text-sm"
+            onClick={openWhatsApp}
+            disabled={!canDownload || !!busy}
+            aria-expanded={waOpen}
+            title={
+              canDownload
+                ? "Send the office and driver PDFs to WhatsApp numbers"
+                : "Locked until verification is 100%"
+            }
+          >
+            Send to WhatsApp
+          </button>
           <a
             className="btn btn-secondary !px-3 !py-1.5 text-sm"
             href={`/api/conversions/${conversion.id}/download?kind=excel`}
@@ -448,6 +567,52 @@ export function ConversionEditor({
           >
             {busy === "verify" ? "Verifying…" : "Run agent verify"}
           </button>
+          {waOpen && canDownload ? (
+            <div className="wa-panel w-full">
+              {waConfigured === false ? (
+                <p className="text-xs text-[var(--danger)]">
+                  WhatsApp is not set up yet: add MAYTAPI_PRODUCT_ID, MAYTAPI_PHONE_ID and
+                  MAYTAPI_TOKEN to the environment and restart the app.
+                </p>
+              ) : (
+                <>
+                  <label className="block text-xs font-medium text-[var(--muted)]" htmlFor={`wa-${conversion.id}`}>
+                    WhatsApp numbers with country code, separated by commas. Each gets {conversion.drCode}.pdf
+                    and {conversion.drCode}-driver.pdf.
+                  </label>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <input
+                      id={`wa-${conversion.id}`}
+                      type="text"
+                      inputMode="tel"
+                      className="min-w-[14rem] flex-1 rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-sm"
+                      placeholder="+971 50 123 4567, +971 55 765 4321"
+                      value={waNumbers}
+                      onChange={(e) => setWaNumbers(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary !px-3 !py-1.5 text-sm"
+                      onClick={sendWhatsApp}
+                      disabled={!!busy || !waNumbers.trim() || waConfigured === null}
+                    >
+                      {busy === "whatsapp" ? "Sending…" : "Send 2 PDFs"}
+                    </button>
+                  </div>
+                  {waResults ? (
+                    <ul className="mt-1.5 space-y-0.5 text-xs">
+                      {waResults.map((r) => (
+                        <li key={r.number} className={r.ok ? "text-[var(--ok)]" : "text-[var(--danger)]"}>
+                          {r.ok ? "✓" : "✗"} +{r.number}
+                          {r.ok ? ": both PDFs sent" : `: ${r.error}`}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <section className="w-full max-w-md rounded-xl border border-amber-200/80 bg-amber-50/70 p-2 shadow-sm sm:ml-auto">
@@ -486,6 +651,50 @@ export function ConversionEditor({
         </section>
       </div>
     </div>
+  );
+}
+
+/** Same shapes as the PDF: circle = paid, square = unpaid, triangle = exception. */
+function FlagShape({ flag }: { flag: PaymentFlag }) {
+  return (
+    <svg className={`flag-shape flag-${flag}`} viewBox="0 0 12 12" aria-hidden="true">
+      {flag === "paid" ? (
+        <circle cx="6" cy="6" r="5" />
+      ) : flag === "unpaid" ? (
+        <rect x="1" y="1" width="10" height="10" />
+      ) : (
+        <path d="M6 1 11.5 11H.5Z" />
+      )}
+    </svg>
+  );
+}
+
+function FlagButtons({
+  label,
+  value,
+  onToggle,
+}: {
+  label: string;
+  value: PaymentFlag | undefined;
+  onToggle: (flag: PaymentFlag) => void;
+}) {
+  return (
+    <span className="flag-buttons" role="group" aria-label={`Payment for ${label}`}>
+      {PAYMENT_FLAGS.map((flag) => (
+        <button
+          key={flag}
+          type="button"
+          className={`flag-btn flag-${flag}`}
+          aria-pressed={value === flag}
+          title={value === flag ? `${FLAG_LABELS[flag]} (click to clear)` : FLAG_LABELS[flag]}
+          aria-label={`${label}: ${FLAG_LABELS[flag]}`}
+          onClick={() => onToggle(flag)}
+        >
+          <FlagShape flag={flag} />
+        </button>
+      ))}
+      {value ? null : <span className="flag-unset">not set</span>}
+    </span>
   );
 }
 

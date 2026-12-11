@@ -279,3 +279,108 @@ table.data td.num {
   font-weight: 700;
   color: var(--brand-blue-deep);
 }
+
+/* Payment flags: same shapes as the PDF (circle paid, square unpaid, triangle exception) */
+.flag-shape {
+  width: 0.8rem;
+  height: 0.8rem;
+  flex: none;
+}
+
+.flag-shape.flag-paid { fill: #15803d; }
+.flag-shape.flag-unpaid { fill: #c81e1e; }
+.flag-shape.flag-exception { fill: #d97706; }
+
+.mark-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.flag-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  white-space: nowrap;
+}
+
+.flag-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.flag-btn .flag-shape {
+  opacity: 0.25;
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.flag-btn:hover .flag-shape {
+  opacity: 0.6;
+}
+
+.flag-btn[aria-pressed="true"] {
+  background: #fff;
+  border-color: currentColor;
+}
+
+.flag-btn[aria-pressed="true"] .flag-shape {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
+.flag-btn.flag-paid { color: #15803d; }
+.flag-btn.flag-unpaid { color: #c81e1e; }
+.flag-btn.flag-exception { color: #d97706; }
+
+.flag-btn:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 1px;
+}
+
+.flag-unset {
+  margin-left: 0.2rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.flag-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-right: auto;
+}
+
+.flag-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.flag-count b {
+  font-variant-numeric: tabular-nums;
+}
+
+.wa-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 0.5rem 0.65rem;
+}
+
+.flag-count-open {
+  background: #fdf0d8;
+  color: var(--warn);
+}

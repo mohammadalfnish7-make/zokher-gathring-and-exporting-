@@ -15,6 +15,10 @@ services:
       STORAGE_DIR: ${STORAGE_DIR:-./storage}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
+      MAYTAPI_PRODUCT_ID: ${MAYTAPI_PRODUCT_ID:-}
+      MAYTAPI_PHONE_ID: ${MAYTAPI_PHONE_ID:-}
+      MAYTAPI_TOKEN: ${MAYTAPI_TOKEN:-}
+      WHATSAPP_RECIPIENTS: ${WHATSAPP_RECIPIENTS:-}
     volumes:
       - zokher-storage:/app/storage
     restart: unless-stopped
