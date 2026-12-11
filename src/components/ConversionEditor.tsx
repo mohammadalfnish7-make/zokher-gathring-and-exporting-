@@ -178,6 +178,8 @@ export function ConversionEditor({
     }
     return counts;
   }, [pivot.marks, lineNotes]);
+  // Same rule as the PDF: once any customer is flagged, each customer line takes its flag colour
+  const anyFlag = flagCounts.paid + flagCounts.unpaid + flagCounts.exception > 0;
 
   // Switching tabs/leaving the page: send unsaved notes before unmount.
   useEffect(() => {
@@ -466,7 +468,11 @@ export function ConversionEditor({
                 const zebra = () => (stripe++ % 2 === 0 ? "zebra-a" : "zebra-b");
                 return pivot.marks.map((mark) => (
                   <Fragment key={mark.mark}>
-                    <tr className={`mark-row data-row ${zebra()}`}>
+                    <tr
+                      className={`mark-row data-row ${zebra()} ${
+                        anyFlag ? `flag-line-${lineNotes[mark.mark]?.flag ?? "none"}` : ""
+                      }`}
+                    >
                       <td>
                         <div className="mark-cell">
                           <span>{mark.displayMark}</span>

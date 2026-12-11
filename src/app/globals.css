@@ -373,6 +373,12 @@ table.data td.num {
   font-variant-numeric: tabular-nums;
 }
 
+/* Customer line coloured by its payment flag (same colours as the PDF) */
+table.data tbody tr.data-row.mark-row.flag-line-paid td { background: #ade0b5; color: #084d1f; }
+table.data tbody tr.data-row.mark-row.flag-line-unpaid td { background: #fac7c7; color: #990f0f; }
+table.data tbody tr.data-row.mark-row.flag-line-exception td { background: #ffde9e; color: #7a4002; }
+table.data tbody tr.data-row.mark-row.flag-line-none td { background: #dbdee6; color: #404a59; }
+
 .wa-panel {
   border: 1px solid var(--line);
   border-radius: 12px;

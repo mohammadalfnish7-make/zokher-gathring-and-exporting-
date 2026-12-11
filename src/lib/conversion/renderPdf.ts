@@ -43,6 +43,19 @@ const COLORS = {
 };
 
 /**
+ * When a DR uses payment flags, the whole customer line takes the flag's colour.
+ * Customers without a flag turn grey ("not decided") so the usual pink customer
+ * line is never mistaken for "unpaid".
+ */
+const FLAG_LINE: Record<PaymentFlag | "none", { bg: RGB; text: RGB }> = {
+  // Paid is a clear green so it can't be confused with the pale mint shop rows
+  paid: { bg: rgb(0.68, 0.88, 0.71), text: rgb(0.03, 0.3, 0.12) },
+  unpaid: { bg: rgb(0.98, 0.78, 0.78), text: rgb(0.6, 0.06, 0.06) },
+  exception: { bg: rgb(1, 0.87, 0.62), text: rgb(0.48, 0.25, 0.01) },
+  none: { bg: rgb(0.86, 0.87, 0.9), text: rgb(0.25, 0.29, 0.35) },
+};
+
+/**
  * Payment flags are DRAWN shapes, never text, so the PDF verifier reads exactly
  * the same customer names and numbers with or without flags. Each flag has its
  * own shape so it still reads on a black-and-white printer.
@@ -212,11 +225,12 @@ export async function renderPivotPdf(
       // Mark and shop rows share one zebra sequence so each line differs from the next
       bg = stripe % 2 === 0 ? COLORS.zebraA : COLORS.zebraB;
       if (opts.kind === "mark") {
-        bg = COLORS.markBg;
+        const line = hasFlags ? FLAG_LINE[opts.flag ?? "none"] : null;
+        bg = line ? line.bg : COLORS.markBg;
         labelFont = bold;
         amountFont = bold;
-        labelColor = COLORS.markText;
-        amountColor = COLORS.markText;
+        labelColor = line ? line.text : COLORS.markText;
+        amountColor = labelColor;
         size = 11;
       } else {
         amountColor = COLORS.amountShop;
