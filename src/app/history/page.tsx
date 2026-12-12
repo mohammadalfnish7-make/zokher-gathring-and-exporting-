@@ -2,9 +2,31 @@ import Link from "next/link";
 import { StatusBadge } from "@/components/StatusBadge";
 import { prisma } from "@/lib/db";
 import { describeProblem } from "@/lib/conversion/fixPack";
+import { parseLineNotes, parsePivot } from "@/lib/conversion/service";
+import { shipmentStage, type ShipmentStage } from "@/lib/conversion/stage";
 import type { VerificationError } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+function stageOf(c: {
+  createdAt: Date;
+  arrivedAt: Date | null;
+  pivotJson: string;
+  lineNotesJson: string;
+}): ShipmentStage {
+  let marks: string[] = [];
+  try {
+    marks = parsePivot(c.pivotJson).marks.map((m) => m.mark);
+  } catch {
+    // keep empty: stage still shows transit / arrival
+  }
+  return shipmentStage({
+    shippedAt: c.createdAt,
+    arrivedAt: c.arrivedAt,
+    marks,
+    lineNotes: parseLineNotes(c.lineNotesJson),
+  });
+}
 
 function parseErrors(json: string): VerificationError[] {
   try {
@@ -23,6 +45,8 @@ export default async function HistoryPage() {
     },
   });
   const needsFix = conversions.filter((c) => c.status === "needs_fix").length;
+  const stages = new Map(conversions.map((c) => [c.id, stageOf(c)]));
+  const flagsNeeded = [...stages.values()].filter((s) => s.kind === "flags_needed").length;
 
   return (
     <div className="space-y-6">
@@ -43,6 +67,9 @@ export default async function HistoryPage() {
           <span className="text-sm text-[var(--muted)]">
             {conversions.length} record{conversions.length === 1 ? "" : "s"}
             {needsFix ? ` · ${needsFix} need${needsFix === 1 ? "s" : ""} fixing` : ""}
+            {flagsNeeded
+              ? ` · ${flagsNeeded} arrived DR${flagsNeeded === 1 ? "" : "s"} need${flagsNeeded === 1 ? "s" : ""} payment flags`
+              : ""}
           </span>
           {needsFix ? (
             <a
@@ -78,6 +105,7 @@ export default async function HistoryPage() {
                   <th>DR</th>
                   <th>File</th>
                   <th>Status</th>
+                  <th>Shipment</th>
                   <th>Last confidence</th>
                   <th>Why it needs fixing</th>
                   <th>Updated</th>
@@ -86,6 +114,7 @@ export default async function HistoryPage() {
               <tbody>
                 {conversions.map((c) => {
                   const last = c.agentRuns[0];
+                  const stage = stages.get(c.id)!;
                   return (
                     <tr key={c.id}>
                       <td>
@@ -99,6 +128,9 @@ export default async function HistoryPage() {
                       <td>{c.sourceFilename}</td>
                       <td>
                         <StatusBadge status={c.status} />
+                      </td>
+                      <td>
+                        <span className={`status-pill stage-${stage.kind}`}>{stage.label}</span>
                       </td>
                       <td>{last ? `${last.confidence}%` : "—"}</td>
                       <td className="text-xs text-[var(--warn)]">

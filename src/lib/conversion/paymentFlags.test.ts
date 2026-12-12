@@ -6,7 +6,8 @@ import { buildPivot, toDriverPivot } from "./pivot";
 import { renderPivotPdf } from "./renderPdf";
 import { extractPdfFacts } from "./extractPdfFacts";
 import { deterministicCompare } from "./compare";
-import { cleanLineNotes } from "./service";
+import { cleanLineNotes, flagMap, stripFlags } from "./service";
+import { shipmentStage } from "./stage";
 import type { LineNotes } from "../types";
 
 function loadPivot() {
@@ -57,4 +58,62 @@ describe("payment flags", () => {
       expect(plainFacts.text).not.toContain("Payment:");
     }
   }, 30000);
+
+  it("prints the 'as of' date and still verifies at 100%", async () => {
+    const pivot = loadPivot();
+    const notes: LineNotes = { [pivot.marks[0].mark]: { flag: "unpaid" } };
+    const knownMarks = pivot.marks.map((m) => m.mark);
+    for (const variant of ["office", "driver"] as const) {
+      const p = variant === "driver" ? toDriverPivot(pivot) : pivot;
+      const bytes = await renderPivotPdf(p, "", variant, notes, {
+        flagsAsOf: new Date("2026-12-12T10:00:00Z"),
+      });
+      const facts = await extractPdfFacts(bytes, knownMarks);
+      expect(facts.text).toContain("Payment status as of 12 Dec 2026");
+      expect(deterministicCompare(p, facts)).toEqual([]);
+    }
+  }, 30000);
+});
+
+describe("arrival stage", () => {
+  const marks = ["A", "B"];
+  const shippedAt = new Date("2026-11-10T08:00:00Z");
+
+  it("counts days in transit before arrival", () => {
+    const stage = shipmentStage({
+      shippedAt,
+      arrivedAt: null,
+      marks,
+      lineNotes: {},
+      now: new Date("2026-12-12T09:00:00Z"),
+    });
+    expect(stage).toEqual({ kind: "in_transit", days: 32, label: "In transit · day 32" });
+  });
+
+  it("asks for flags after arrival until every customer has one", () => {
+    const arrivedAt = new Date("2026-12-12T09:00:00Z");
+    expect(
+      shipmentStage({ shippedAt, arrivedAt, marks, lineNotes: { A: { flag: "paid" } } }),
+    ).toMatchObject({ kind: "flags_needed", missing: 1, label: "Arrived · 1 flag missing" });
+    expect(
+      shipmentStage({
+        shippedAt,
+        arrivedAt,
+        marks,
+        lineNotes: { A: { flag: "paid" }, B: { flag: "exception" } },
+      }).kind,
+    ).toBe("flags_set");
+  });
+
+  it("drops flags but keeps notes before arrival", () => {
+    const notes: LineNotes = {
+      A: { flag: "paid", note: "call first" },
+      B: { flag: "unpaid" },
+      C: { shops: { S1: "back door" } },
+    };
+    const stripped = stripFlags(notes);
+    expect(stripped).toEqual({ A: { note: "call first" }, C: { shops: { S1: "back door" } } });
+    expect(flagMap(stripped)).toEqual({});
+    expect(flagMap(notes)).toEqual({ A: "paid", B: "unpaid" });
+  });
 });

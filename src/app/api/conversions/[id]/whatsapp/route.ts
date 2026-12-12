@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import { NextResponse } from "next/server";
+import { formatAsOfDate } from "@/lib/conversion/renderPdf";
 import { prisma } from "@/lib/db";
 import { resolveDriverPdfPath } from "@/lib/conversion/service";
 import {
@@ -65,9 +66,13 @@ export async function POST(request: Request, { params }: Params) {
     return NextResponse.json({ error: "PDFs not ready: regenerate PDFs first" }, { status: 404 });
   }
 
+  // After arrival the driver copy carries payment flags: say how fresh they are
+  const asOf = conversion.flagsAsOf
+    ? ` · payment status as of ${formatAsOfDate(conversion.flagsAsOf)}`
+    : "";
   const files = [
-    { bytes: office, filename: `${conversion.drCode}.pdf`, caption: `${conversion.drCode} (office)` },
-    { bytes: driver, filename: `${conversion.drCode}-driver.pdf`, caption: `${conversion.drCode} (driver)` },
+    { bytes: office, filename: `${conversion.drCode}.pdf`, caption: `${conversion.drCode} (office)${asOf}` },
+    { bytes: driver, filename: `${conversion.drCode}-driver.pdf`, caption: `${conversion.drCode} (driver)${asOf}` },
   ];
 
   // One number at a time, office then driver, so each chat gets them in order

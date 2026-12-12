@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StatusBadge } from "./StatusBadge";
 import { formatNumber } from "@/lib/conversion/normalize";
+import { shipmentStage } from "@/lib/conversion/stage";
 import type { SerializedConversion } from "@/lib/conversion/serialize";
 import {
   PAYMENT_FLAGS,
@@ -94,6 +95,8 @@ export function ConversionEditor({
   }, [conversion.id, conversion.agentRuns, conversion.status]);
 
   const canDownload = conversion.status === "verified";
+  // Payment flags are set when the container arrives, not when it ships
+  const arrived = !!conversion.arrivedAt;
 
   // Autosave line notes: debounce while typing, never overlap requests, and
   // re-save if the user typed again while a save was in flight.
@@ -154,6 +157,7 @@ export function ConversionEditor({
   // Payment flag per customer: click to set, click the same flag again to clear.
   // Saved through the same autosave as notes (short delay so quick clicks batch).
   function toggleFlag(mark: string, flag: PaymentFlag) {
+    if (!arrived) return;
     const prev = lineNotesRef.current;
     const entry = { ...(prev[mark] ?? {}) };
     if (entry.flag === flag) delete entry.flag;
@@ -180,6 +184,34 @@ export function ConversionEditor({
   }, [pivot.marks, lineNotes]);
   // Same rule as the PDF: once any customer is flagged, each customer line takes its flag colour
   const anyFlag = flagCounts.paid + flagCounts.unpaid + flagCounts.exception > 0;
+  const stage = shipmentStage({
+    shippedAt: conversion.createdAt,
+    arrivedAt: conversion.arrivedAt,
+    marks: pivot.marks.map((m) => m.mark),
+    lineNotes,
+  });
+
+  async function setArrived(next: boolean) {
+    if (next && !window.confirm(`Mark ${conversion.drCode} as arrived? Payment flags open after this.`)) {
+      return;
+    }
+    setBusy("arrival");
+    setError(null);
+    try {
+      const res = await fetch(`/api/conversions/${conversion.id}/arrival`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ arrived: next }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Updating arrival failed");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Updating arrival failed");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   // Switching tabs/leaving the page: send unsaved notes before unmount.
   useEffect(() => {
@@ -344,6 +376,34 @@ export function ConversionEditor({
             {conversion.drCode}
           </h1>
           <StatusBadge status={conversion.status} />
+          <span
+            className={`status-pill stage-${stage.kind}`}
+            title={
+              arrived
+                ? `Arrived ${new Date(conversion.arrivedAt!).toLocaleDateString()}`
+                : `PDFs made ${new Date(conversion.createdAt).toLocaleDateString()} at shipping`
+            }
+          >
+            {stage.label}
+          </span>
+          {!arrived ? (
+            <button
+              className="btn btn-primary !px-2.5 !py-1 text-xs"
+              onClick={() => void setArrived(true)}
+              disabled={!!busy}
+            >
+              {busy === "arrival" ? "Saving…" : "Mark as arrived"}
+            </button>
+          ) : !anyFlag ? (
+            <button
+              className="btn btn-secondary !px-2.5 !py-1 text-xs"
+              onClick={() => void setArrived(false)}
+              disabled={!!busy}
+              title="Back to in transit (only while no flag is set)"
+            >
+              Undo arrival
+            </button>
+          ) : null}
           {latest ? (
             <span className="status-pill status-generated">
               confidence {latest.confidence}%
@@ -420,6 +480,7 @@ export function ConversionEditor({
       <section className="panel flex min-h-0 flex-1 flex-col overflow-hidden p-2.5">
         <div className="mb-1.5 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Pivot preview</h2>
+          {arrived ? (
           <div className="flag-counts" aria-label="Payment flags">
             {PAYMENT_FLAGS.map((flag) => (
               <span key={flag} className="flag-count">
@@ -432,7 +493,17 @@ export function ConversionEditor({
             >
               Not set <b>{flagCounts.none}</b>
             </span>
+            {conversion.flagsAsOf && anyFlag ? (
+              <span className="flags-locked">
+                as of {new Date(conversion.flagsAsOf).toLocaleDateString()}
+              </span>
+            ) : null}
           </div>
+          ) : (
+            <span className="flags-locked">
+              Payment flags open when the container arrives
+            </span>
+          )}
           <span
             className={`text-[11px] ${
               noteStatus === "error"
@@ -448,7 +519,9 @@ export function ConversionEditor({
                   ? "Notes & flags saved to PDFs"
                   : noteStatus === "error"
                     ? "Notes & flags: save failed, retrying…"
-                    : "Set a payment flag or write a note — saves automatically"}
+                    : arrived
+                      ? "Set a payment flag or write a note — saves automatically"
+                      : "Write a note — saves automatically"}
           </span>
         </div>
         <div className="pivot-scroll">
@@ -476,11 +549,13 @@ export function ConversionEditor({
                       <td>
                         <div className="mark-cell">
                           <span>{mark.displayMark}</span>
-                          <FlagButtons
-                            label={mark.displayMark}
-                            value={lineNotes[mark.mark]?.flag}
-                            onToggle={(flag) => toggleFlag(mark.mark, flag)}
-                          />
+                          {arrived ? (
+                            <FlagButtons
+                              label={mark.displayMark}
+                              value={lineNotes[mark.mark]?.flag}
+                              onToggle={(flag) => toggleFlag(mark.mark, flag)}
+                            />
+                          ) : null}
                         </div>
                       </td>
                       <td className="num">{formatNumber(mark.cartons)}</td>

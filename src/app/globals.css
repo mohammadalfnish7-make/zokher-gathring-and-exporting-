@@ -390,3 +390,21 @@ table.data tbody tr.data-row.mark-row.flag-line-none td { background: #dbdee6; c
   background: #fdf0d8;
   color: var(--warn);
 }
+
+/* Shipment stage: PDFs are made at shipping, payment flags are set on arrival */
+.stage-in_transit {
+  background: #e0ecff;
+  color: #1e3a8a;
+}
+.stage-flags_needed {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.stage-flags_set {
+  background: #dcfce7;
+  color: var(--ok);
+}
+.flags-locked {
+  font-size: 11px;
+  color: var(--muted);
+}

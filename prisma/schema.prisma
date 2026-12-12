@@ -26,6 +26,10 @@ model Conversion {
   palletNote     String           @default("")
   markAliasesJson String          @default("{}")
   lineNotesJson  String           @default("{}")
+  /// Set when the container arrives; payment flags can only be set after this
+  arrivedAt      DateTime?
+  /// When the payment flags were last changed (printed on the PDFs)
+  flagsAsOf      DateTime?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   edits          ConversionEdit[]

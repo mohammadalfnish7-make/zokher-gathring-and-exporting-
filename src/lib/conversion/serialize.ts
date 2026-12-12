@@ -10,6 +10,8 @@ export function serializeConversion(conversion: ConversionWithRelations) {
     ...conversion,
     updatedAt: conversion.updatedAt.toISOString(),
     createdAt: conversion.createdAt.toISOString(),
+    arrivedAt: conversion.arrivedAt?.toISOString() ?? null,
+    flagsAsOf: conversion.flagsAsOf?.toISOString() ?? null,
     agentRuns: conversion.agentRuns.map((run) => ({
       ...run,
       createdAt: run.createdAt.toISOString(),

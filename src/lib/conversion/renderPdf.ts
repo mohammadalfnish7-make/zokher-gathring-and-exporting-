@@ -140,11 +140,21 @@ function drawRightText(
 
 export type PdfVariant = "office" | "driver";
 
+/** "12 Dec 2026" — day and year never sit as two trailing numbers, so the verifier can't read it as a row. */
+export function formatAsOfDate(date: Date): string {
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 export async function renderPivotPdf(
   pivot: PivotResult,
   comments: string,
   variant: PdfVariant = "office",
   lineNotes: LineNotes = {},
+  options: { flagsAsOf?: Date | null } = {},
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const { regular, bold } = await loadFonts(doc);
@@ -441,8 +451,13 @@ export async function renderPivotPdf(
     ensureSpace(20);
     y -= 14;
     let x = COL_NAME_X;
-    page.drawText("Payment:", { x, y, size: legendSize, font: bold, color: COLORS.ink });
-    x += bold.widthOfTextAtSize("Payment:", legendSize) + 10;
+    // The date matters: flags are set when the goods arrive, weeks after shipping,
+    // so an old printout must show how fresh its payment status is.
+    const heading = options.flagsAsOf
+      ? `Payment status as of ${formatAsOfDate(options.flagsAsOf)}:`
+      : "Payment:";
+    page.drawText(heading, { x, y, size: legendSize, font: bold, color: COLORS.ink });
+    x += bold.widthOfTextAtSize(heading, legendSize) + 10;
     for (const flag of PAYMENT_FLAGS) {
       drawFlagMarker(page, flag, x, y - 0.5);
       x += FLAG_SPACE;
