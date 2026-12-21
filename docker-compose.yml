@@ -19,6 +19,9 @@ services:
       MAYTAPI_PHONE_ID: ${MAYTAPI_PHONE_ID:-}
       MAYTAPI_TOKEN: ${MAYTAPI_TOKEN:-}
       WHATSAPP_RECIPIENTS: ${WHATSAPP_RECIPIENTS:-}
+      ALERT_WHATSAPP: ${ALERT_WHATSAPP:-}
+      ALERT_TIMEZONE: ${ALERT_TIMEZONE:-}
+      APP_URL: ${APP_URL:-}
     volumes:
       - zokher-storage:/app/storage
     restart: unless-stopped
