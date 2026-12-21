@@ -1,5 +1,7 @@
 import fs from "fs/promises";
 import { NextResponse } from "next/server";
+import { alertAfterResponse } from "@/lib/alerts";
+import { pdfsReady } from "@/lib/conversion/access";
 import { formatAsOfDate } from "@/lib/conversion/renderPdf";
 import { prisma } from "@/lib/db";
 import { resolveDriverPdfPath } from "@/lib/conversion/service";
@@ -48,11 +50,11 @@ export async function POST(request: Request, { params }: Params) {
 
   const conversion = await prisma.conversion.findUnique({ where: { id } });
   if (!conversion) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  // Same rule as downloads: only PDFs verified at 100% leave the app
-  if (conversion.status !== "verified") {
+  // Same rule as downloads: send once both PDFs are made
+  if (!pdfsReady(conversion.status)) {
     return NextResponse.json(
-      { error: "Sending is locked until verification confidence is 100%." },
-      { status: 403 },
+      { error: "PDFs are being made: try again in a moment, or click Regenerate PDFs." },
+      { status: 409 },
     );
   }
 
@@ -62,7 +64,8 @@ export async function POST(request: Request, { params }: Params) {
     if (!conversion.pdfPath) throw new Error("missing");
     office = new Uint8Array(await fs.readFile(conversion.pdfPath));
     driver = new Uint8Array(await fs.readFile(resolveDriverPdfPath(conversion)));
-  } catch {
+  } catch (error) {
+    alertAfterResponse({ what: "PDF files missing on the server (WhatsApp send)", error, dr: conversion.drCode, conversionId: id });
     return NextResponse.json({ error: "PDFs not ready: regenerate PDFs first" }, { status: 404 });
   }
 
@@ -100,5 +103,17 @@ export async function POST(request: Request, { params }: Params) {
   });
 
   const failed = results.filter((r) => !r.ok).length;
+  if (failed) {
+    alertAfterResponse({
+      what: `Sending PDFs to WhatsApp failed for ${failed} of ${results.length} number(s)`,
+      details: results
+        .filter((r) => !r.ok)
+        .map((r) => `• +${r.number}: ${r.error}`)
+        .join("\n"),
+      dr: conversion.drCode,
+      file: conversion.sourceFilename,
+      conversionId: id,
+    });
+  }
   return NextResponse.json({ results, sent: results.length - failed, failed }, { status: failed ? 207 : 200 });
 }

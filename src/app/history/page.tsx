@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { StatusBadge } from "@/components/StatusBadge";
 import { prisma } from "@/lib/db";
+import { checkIsCurrent } from "@/lib/conversion/access";
 import { describeProblem } from "@/lib/conversion/fixPack";
 import { parseLineNotes, parsePivot } from "@/lib/conversion/service";
 import { shipmentStage, type ShipmentStage } from "@/lib/conversion/stage";
@@ -60,7 +61,7 @@ export default async function HistoryPage() {
           </Link>
           <h1 className="mt-2 text-4xl font-semibold">Conversion history</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Open any DR to edit, regenerate, or re-verify.
+            Open any DR to edit, regenerate, or check its PDFs.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -106,7 +107,7 @@ export default async function HistoryPage() {
                   <th>File</th>
                   <th>Status</th>
                   <th>Shipment</th>
-                  <th>Last confidence</th>
+                  <th>Last check</th>
                   <th>Why it needs fixing</th>
                   <th>Updated</th>
                 </tr>
@@ -132,7 +133,7 @@ export default async function HistoryPage() {
                       <td>
                         <span className={`status-pill stage-${stage.kind}`}>{stage.label}</span>
                       </td>
-                      <td>{last ? `${last.confidence}%` : "—"}</td>
+                      <td>{last && checkIsCurrent(c.status) ? `${last.confidence}%` : "—"}</td>
                       <td className="text-xs text-[var(--warn)]">
                         {c.status === "needs_fix" && last
                           ? describeProblem(parseErrors(last.errorsJson), last.summary)

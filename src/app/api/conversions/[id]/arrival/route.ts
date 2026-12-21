@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { alertAfterResponse } from "@/lib/alerts";
 import { ArrivalError, setArrival } from "@/lib/conversion/service";
 
 export const runtime = "nodejs";
@@ -24,7 +25,7 @@ export async function POST(request: Request, { params }: Params) {
     if ((error as { code?: string }).code === "P2025") {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
-    console.error(error);
+    alertAfterResponse({ what: "Mark as arrived failed", error, conversionId: id });
     return NextResponse.json({ error: "Updating arrival failed" }, { status: 500 });
   }
 }

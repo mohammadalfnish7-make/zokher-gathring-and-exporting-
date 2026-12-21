@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
+import { alertAfterResponse, emptyPivotProblem } from "@/lib/alerts";
 import { prisma } from "@/lib/db";
-import { verifyConversion } from "@/lib/agent/persist";
 import { createConversionFromUpload } from "@/lib/conversion/service";
 
 export const runtime = "nodejs";
@@ -20,9 +20,11 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  let filename: string | null = null;
   try {
     const form = await request.formData();
     const file = form.get("file");
+    if (file instanceof File) filename = file.name;
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "file is required" }, { status: 400 });
     }
@@ -32,14 +34,15 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    const { id } = await createConversionFromUpload(file);
-    const { result } = await verifyConversion(id);
-    return NextResponse.json(
-      { id, confidence: result.confidence },
-      { status: 201 },
-    );
+    // PDFs are ready right away; the agent check is manual (Check PDFs button)
+    const { id, pivot } = await createConversionFromUpload(file);
+    const empty = emptyPivotProblem(pivot);
+    if (empty) {
+      alertAfterResponse({ what: "Excel read as empty", details: empty, dr: pivot.drCode, file: file.name, conversionId: id });
+    }
+    return NextResponse.json({ id }, { status: 201 });
   } catch (error) {
-    console.error(error);
+    alertAfterResponse({ what: "Upload failed", error, file: filename });
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Upload failed" },
       { status: 500 },

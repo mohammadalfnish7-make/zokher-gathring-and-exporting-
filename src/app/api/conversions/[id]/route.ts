@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyConversion } from "@/lib/agent/persist";
+import { alertAfterResponse } from "@/lib/alerts";
 import { prisma } from "@/lib/db";
 import { updateConversionFields } from "@/lib/conversion/service";
 
@@ -36,13 +36,9 @@ export async function PATCH(request: Request, { params }: Params) {
       markAliases: body.markAliases,
       lineNotes: body.lineNotes,
     });
-    const { result } = await verifyConversion(id);
-    return NextResponse.json({
-      conversion: updated,
-      confidence: result.confidence,
-    });
+    return NextResponse.json({ conversion: updated });
   } catch (error) {
-    console.error(error);
+    alertAfterResponse({ what: "Saving changes failed (notes/flags/aliases)", error, conversionId: id });
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Update failed" },
       { status: 500 },

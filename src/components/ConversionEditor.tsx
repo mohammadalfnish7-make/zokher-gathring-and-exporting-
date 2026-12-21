@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StatusBadge } from "./StatusBadge";
 import { formatNumber } from "@/lib/conversion/normalize";
+import { checkIsCurrent, pdfsReady } from "@/lib/conversion/access";
 import { shipmentStage } from "@/lib/conversion/stage";
 import type { SerializedConversion } from "@/lib/conversion/serialize";
 import {
@@ -94,7 +95,9 @@ export function ConversionEditor({
     });
   }, [conversion.id, conversion.agentRuns, conversion.status]);
 
-  const canDownload = conversion.status === "verified";
+  // PDFs unlock as soon as they are made; the agent check is optional
+  const canDownload = pdfsReady(conversion.status);
+  const checkCurrent = checkIsCurrent(conversion.status);
   // Payment flags are set when the container arrives, not when it ships
   const arrived = !!conversion.arrivedAt;
 
@@ -404,9 +407,9 @@ export function ConversionEditor({
               Undo arrival
             </button>
           ) : null}
-          {latest ? (
+          {latest && checkCurrent ? (
             <span className="status-pill status-generated">
-              confidence {latest.confidence}%
+              checked {latest.confidence}%
             </span>
           ) : null}
           <p className="w-full truncate text-xs text-[var(--muted)] sm:ml-auto sm:w-auto">
@@ -442,8 +445,8 @@ export function ConversionEditor({
         </section>
 
         <section className="panel space-y-1 overflow-hidden p-2.5">
-          <h2 className="text-sm font-semibold">Agent verification</h2>
-          {verifyResult ? (
+          <h2 className="text-sm font-semibold">PDF check (optional)</h2>
+          {verifyResult && checkCurrent ? (
             <div className="space-y-1 text-xs">
               <p
                 className={
@@ -471,7 +474,9 @@ export function ConversionEditor({
             </div>
           ) : (
             <p className="text-xs text-[var(--muted)]">
-              No verification yet. Run the agent after generating the PDF.
+              {verifyResult
+                ? "The PDFs changed since the last check. Click Check PDFs to compare them with the Excel again."
+                : "Not checked. Click Check PDFs to compare the PDF with the Excel."}
             </p>
           )}
         </section>
@@ -609,10 +614,10 @@ export function ConversionEditor({
             title={
               canDownload
                 ? "Download office and driver PDFs"
-                : "Locked until verification is 100%"
+                : "PDFs are being made, or the last save failed: click Regenerate PDFs"
             }
           >
-            {canDownload ? "Download PDFs" : "PDFs locked"}
+            Download PDFs
           </button>
           <button
             type="button"
@@ -623,7 +628,7 @@ export function ConversionEditor({
             title={
               canDownload
                 ? "Send the office and driver PDFs to WhatsApp numbers"
-                : "Locked until verification is 100%"
+                : "PDFs are being made, or the last save failed: click Regenerate PDFs"
             }
           >
             Send to WhatsApp
@@ -642,11 +647,12 @@ export function ConversionEditor({
             {busy === "regen" ? "Regenerating…" : "Regenerate PDFs"}
           </button>
           <button
-            className="btn btn-primary !px-3 !py-1.5 text-sm"
+            className="btn btn-secondary !px-3 !py-1.5 text-sm"
             onClick={verify}
             disabled={!!busy}
+            title="Optional: read the PDF back and compare it with the Excel"
           >
-            {busy === "verify" ? "Verifying…" : "Run agent verify"}
+            {busy === "verify" ? "Checking…" : "Check PDFs"}
           </button>
           {waOpen && canDownload ? (
             <div className="wa-panel w-full">

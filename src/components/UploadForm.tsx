@@ -64,8 +64,8 @@ export function UploadForm({ compact = false }: { compact?: boolean }) {
           Upload DR Excel
         </h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Select one or many Excel files. Each file is converted and verified
-          automatically. PDFs stay locked until confidence is 100%.
+          Select one or many Excel files. Each file becomes an office PDF and a
+          driver PDF, ready to download or send right away.
         </p>
       </div>
       <label className="block">

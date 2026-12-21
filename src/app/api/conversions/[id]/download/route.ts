@@ -1,5 +1,7 @@
 import fs from "fs/promises";
 import { NextResponse } from "next/server";
+import { alertAfterResponse } from "@/lib/alerts";
+import { pdfsReady } from "@/lib/conversion/access";
 import { prisma } from "@/lib/db";
 import { resolveDriverPdfPath } from "@/lib/conversion/service";
 
@@ -17,13 +19,10 @@ export async function GET(request: Request, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  if (kind !== "excel" && conversion.status !== "verified") {
+  if (kind !== "excel" && !pdfsReady(conversion.status)) {
     return NextResponse.json(
-      {
-        error:
-          "PDF download is locked until verification confidence is 100%.",
-      },
-      { status: 403 },
+      { error: "PDFs are being made: try again in a moment, or click Regenerate PDFs." },
+      { status: 409 },
     );
   }
 
@@ -48,7 +47,8 @@ export async function GET(request: Request, { params }: Params) {
           "Content-Disposition": `attachment; filename="${conversion.drCode}-driver.pdf"`,
         },
       });
-    } catch {
+    } catch (error) {
+      alertAfterResponse({ what: "Driver PDF file missing on the server", error, dr: conversion.drCode, conversionId: id });
       return NextResponse.json(
         { error: "Driver PDF not ready — regenerate PDFs first" },
         { status: 404 },

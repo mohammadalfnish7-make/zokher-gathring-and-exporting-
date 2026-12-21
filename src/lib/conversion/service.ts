@@ -132,7 +132,7 @@ export function parsePivot(json: string): PivotResult {
 
 export async function createConversionFromUpload(
   file: File,
-): Promise<{ id: string }> {
+): Promise<{ id: string; pivot: PivotResult }> {
   await ensureDirs();
   const buffer = Buffer.from(await file.arrayBuffer());
   const filename = file.name || "upload.xlsx";
@@ -181,7 +181,7 @@ export async function createConversionFromUpload(
     },
   });
 
-  return { id: conversion.id };
+  return { id: conversion.id, pivot };
 }
 
 export async function regeneratePdf(conversionId: string) {
